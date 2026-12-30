@@ -1,0 +1,23 @@
+# Build output
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+.vs/
+*.binlog
+
+# Local tooling / caches (project-local SDK, scratch dirs)
+.tools/
+.scratch/
+.builds/
+.nuget/
+
+# Packaging scratch space (artifacts/ is ignored above)
+packaging/tmp/
+
+# Tower orchestration state and worktrees
+.tower/
+
+# Local design docs, roadmaps, research — intentionally not committed
+devdocs/

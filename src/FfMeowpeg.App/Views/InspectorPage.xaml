@@ -1,0 +1,649 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="FfMeowpeg.App.Views.InspectorPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:FfMeowpeg.Core.Inspector"
+    xmlns:vm="using:FfMeowpeg.App.ViewModels.Pages.Inspector"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <Style x:Key="InspectorCellTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="InspectorRowHeaderStyle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="{ThemeResource SubtleFillColorTransparentBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-3" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <ContentPresenter
+                            x:Name="RowHeaderContent"
+                            AutomationProperties.AccessibilityView="Raw"
+                            Background="{TemplateBinding Background}"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            ContentTransitions="{TemplateBinding ContentTransitions}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            Padding="{TemplateBinding Padding}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RowHeaderContent.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RowHeaderContent.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Checked" />
+                                    <VisualState x:Name="CheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RowHeaderContent.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RowHeaderContent.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="RowHeaderContent.Opacity" Value="0.4" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </ContentPresenter>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="KeyValueTemplate">
+            <Grid
+                Margin="0,2"
+                ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="150" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Text="{Binding Label}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{Binding Value}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    IsTextSelectionEnabled="True"
+                    TextWrapping="Wrap" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="StreamTemplate">
+            <Border
+                Margin="0,0,0,8"
+                Padding="12"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock
+                        Text="{Binding Title}"
+                        Style="{ThemeResource BodyStrongTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <ItemsControl
+                        ItemsSource="{Binding Fields}"
+                        ItemTemplate="{StaticResource KeyValueTemplate}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChapterTemplate">
+            <Grid
+                Margin="0,2"
+                ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock
+                        Text="{Binding Title}"
+                        Style="{ThemeResource BodyTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        Text="{Binding Tags}"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap"
+                        Visibility="{Binding TagsVisibility}" />
+                </StackPanel>
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{Binding TimeRange}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="InspectionDetailTemplate" x:DataType="vm:InspectionDetailViewModel">
+            <StackPanel Spacing="16">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="概览" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <ItemsControl
+                        ItemsSource="{Binding OverviewItems}"
+                        ItemTemplate="{StaticResource KeyValueTemplate}" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" Visibility="{Binding CaptureVisibility}">
+                    <TextBlock Text="拍摄与来源" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <ItemsControl
+                        ItemsSource="{Binding CaptureItems}"
+                        ItemTemplate="{StaticResource KeyValueTemplate}" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" Visibility="{Binding VideoVisibility}">
+                    <TextBlock Text="视频 / 图像流" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <ItemsControl
+                        ItemsSource="{Binding VideoStreams}"
+                        ItemTemplate="{StaticResource StreamTemplate}" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" Visibility="{Binding AudioVisibility}">
+                    <TextBlock Text="音频流" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <ItemsControl
+                        ItemsSource="{Binding AudioStreams}"
+                        ItemTemplate="{StaticResource StreamTemplate}" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" Visibility="{Binding OtherVisibility}">
+                    <TextBlock Text="字幕 / 数据 / 附件流" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <ItemsControl
+                        ItemsSource="{Binding OtherStreams}"
+                        ItemTemplate="{StaticResource StreamTemplate}" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" Visibility="{Binding ChaptersVisibility}">
+                    <TextBlock Text="章节" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <ItemsControl
+                        ItemsSource="{Binding Chapters}"
+                        ItemTemplate="{StaticResource ChapterTemplate}" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" Visibility="{Binding TagsVisibility}">
+                    <TextBlock Text="标签" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <ItemsControl
+                        ItemsSource="{Binding TagItems}"
+                        ItemTemplate="{StaticResource KeyValueTemplate}" />
+                </StackPanel>
+
+                <StackPanel Spacing="8">
+                    <TextBlock Text="原始 JSON" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <TextBlock
+                        Text="{Binding TreeSummary}"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <InfoBar
+                        Title="JSON 树已截断"
+                        Message="{Binding TreeTruncationMessage}"
+                        Severity="Informational"
+                        IsClosable="False"
+                        IsOpen="{Binding IsTreeTruncated}" />
+                    <ProgressBar
+                        IsIndeterminate="True"
+                        Visibility="{Binding TreeLoadingVisibility}" />
+                    <TreeView
+                        ItemsSource="{Binding JsonTreeRoots}"
+                        MaxHeight="360"
+                        Visibility="{Binding TreeViewVisibility}">
+                        <TreeView.ItemTemplate>
+                            <DataTemplate x:DataType="core:JsonTreeNode">
+                                <TreeViewItem
+                                    HorizontalContentAlignment="Stretch"
+                                    ItemsSource="{Binding Children}">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock
+                                            MaxWidth="200"
+                                            Text="{Binding Name}"
+                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="NoWrap" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{Binding Value}"
+                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="NoWrap" />
+                                    </Grid>
+                                </TreeViewItem>
+                            </DataTemplate>
+                        </TreeView.ItemTemplate>
+                    </TreeView>
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <Button Content="复制 JSON" Click="OnCopyJson" />
+                        <TextBlock
+                            Text="{Binding CopyStatus}"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Expander
+                        Header="原始 JSON 文本"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        IsExpanded="{Binding IsRawJsonExpanded, Mode=TwoWay}">
+                        <TextBox
+                            Text="{Binding RawJsonText, Mode=OneWay}"
+                            AcceptsReturn="True"
+                            IsReadOnly="True"
+                            IsSpellCheckEnabled="False"
+                            MaxHeight="360"
+                            ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                            ScrollViewer.VerticalScrollBarVisibility="Auto"
+                            TextWrapping="NoWrap" />
+                    </Expander>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+    </Page.Resources>
+
+    <Grid Padding="24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Spacing="4">
+                <TextBlock Text="{Binding Title, Mode=OneWay}" Style="{ThemeResource TitleTextBlockStyle}" />
+                <TextBlock
+                    Text="{Binding Subtitle, Mode=OneWay}"
+                    Style="{ThemeResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Button
+                Grid.Column="1"
+                AutomationProperties.Name="打开日志目录"
+                Command="{Binding OpenLogDirectoryCommand, Mode=OneWay}"
+                Content="打开日志目录"
+                ToolTipService.ToolTip="打开 probe- 日志所在的日志目录"
+                VerticalAlignment="Center" />
+        </Grid>
+
+        <StackPanel Grid.Row="1" Spacing="12">
+            <InfoBar
+                IsClosable="True"
+                IsOpen="{Binding IsErrorOpen, Mode=TwoWay}"
+                Message="{Binding ErrorMessage, Mode=OneWay}"
+                Severity="{Binding ErrorSeverity, Mode=OneWay}"
+                Title="{Binding ErrorTitle, Mode=OneWay}" />
+
+            <Border
+                AllowDrop="True"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                DragLeave="OnDragLeave"
+                DragOver="OnDragOver"
+                Drop="OnDrop"
+                MinHeight="96"
+                Padding="16">
+                <Grid>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <FontIcon
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            Glyph="&#xE8A5;" />
+
+                        <StackPanel
+                            Grid.Column="1"
+                            Spacing="4"
+                            VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                Text="{Binding DropZoneTitle, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Text="{Binding DropZoneHint, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel
+                            Grid.Column="2"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center">
+                            <Button
+                                Click="OnPickFolder"
+                                Content="选择文件夹"
+                                IsEnabled="{Binding CanImport, Mode=OneWay}" />
+                            <Button
+                                Click="OnPickFiles"
+                                Content="选择文件"
+                                IsEnabled="{Binding CanImport, Mode=OneWay}"
+                                Style="{ThemeResource AccentButtonStyle}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border
+                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                        CornerRadius="8"
+                        IsHitTestVisible="False"
+                        Opacity="0.12"
+                        Visibility="{Binding DropOverlayVisibility, Mode=OneWay}" />
+                    <TextBlock
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        IsHitTestVisible="False"
+                        Style="{ThemeResource BodyStrongTextBlockStyle}"
+                        Text="松开以添加文件或文件夹"
+                        Visibility="{Binding DropOverlayVisibility, Mode=OneWay}" />
+                </Grid>
+            </Border>
+        </StackPanel>
+
+        <Border
+            Grid.Row="2"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border
+                    Grid.Row="0"
+                    Padding="16,12"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            Text="{Binding FileCountText, Mode=OneWay}"
+                            Style="{ThemeResource BodyStrongTextBlockStyle}"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Text="{Binding ProgressText, Mode=OneWay}"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            Grid.Column="2"
+                            Text="{Binding StatusMessage, Mode=OneWay}"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center" />
+                        <Button
+                            Grid.Column="3"
+                            Command="{Binding ClearCommand, Mode=OneWay}"
+                            Content="清空" />
+                    </Grid>
+                </Border>
+
+                <!-- Keep these columns in sync with the row header and detail grid below. -->
+                <Border
+                    Grid.Row="1"
+                    Padding="16,8"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="32" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="2.2*" MinWidth="110" />
+                            <ColumnDefinition Width="0.8*" />
+                            <ColumnDefinition Width="Auto" MinWidth="56" />
+                            <ColumnDefinition Width="1.1*" />
+                            <ColumnDefinition Width="1.2*" />
+                            <ColumnDefinition Width="0.8*" />
+                            <ColumnDefinition Width="0.7*" />
+                            <ColumnDefinition Width="Auto" MinWidth="56" />
+                            <!-- Trailing action column; keep its width in sync with the row header buttons. -->
+                            <ColumnDefinition Width="68" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="2" Text="文件名" Style="{StaticResource InspectorCellTextStyle}" />
+                        <TextBlock Grid.Column="3" Text="容器" Style="{StaticResource InspectorCellTextStyle}" />
+                        <TextBlock Grid.Column="4" Text="时长" Style="{StaticResource InspectorCellTextStyle}" />
+                        <TextBlock Grid.Column="5" Text="分辨率" Style="{StaticResource InspectorCellTextStyle}" />
+                        <TextBlock Grid.Column="6" Text="编码" Style="{StaticResource InspectorCellTextStyle}" />
+                        <TextBlock Grid.Column="7" Text="码率" Style="{StaticResource InspectorCellTextStyle}" />
+                        <TextBlock Grid.Column="8" Text="大小" Style="{StaticResource InspectorCellTextStyle}" />
+                        <TextBlock Grid.Column="9" Text="状态" Style="{StaticResource InspectorCellTextStyle}" />
+                    </Grid>
+                </Border>
+
+                <ListView
+                    Grid.Row="2"
+                    Padding="0"
+                    Background="{ThemeResource SubtleFillColorTransparentBrush}"
+                    ItemsSource="{Binding Files, Mode=OneWay}"
+                    SelectionMode="None">
+                    <ListView.Resources>
+                        <!-- The row header ToggleButton owns the hover/pressed feedback; keep the host row flat. -->
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="Transparent" />
+                    </ListView.Resources>
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="MinHeight" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <ToggleButton
+                                        Grid.Column="0"
+                                        AutomationProperties.Name="{Binding FileName, Mode=OneWay}"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                        Style="{StaticResource InspectorRowHeaderStyle}">
+                                        <!-- Keep these columns in sync with the header and detail grids. -->
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="32" />
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="2.2*" MinWidth="110" />
+                                                <ColumnDefinition Width="0.8*" />
+                                                <ColumnDefinition Width="Auto" MinWidth="56" />
+                                                <ColumnDefinition Width="1.1*" />
+                                                <ColumnDefinition Width="1.2*" />
+                                                <ColumnDefinition Width="0.8*" />
+                                                <ColumnDefinition Width="0.7*" />
+                                                <ColumnDefinition Width="Auto" MinWidth="56" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <FontIcon
+                                                FontSize="{ThemeResource CaptionTextBlockFontSize}"
+                                                Glyph="{Binding ChevronGlyph, Mode=OneWay}"
+                                                HorizontalAlignment="Center"
+                                                IsHitTestVisible="False"
+                                                VerticalAlignment="Center" />
+                                            <FontIcon
+                                                Grid.Column="1"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                Glyph="&#xE8A5;"
+                                                IsHitTestVisible="False"
+                                                VerticalAlignment="Center" />
+                                            <TextBlock
+                                                Grid.Column="2"
+                                                MaxLines="1"
+                                                Text="{Binding FileName, Mode=OneWay}"
+                                                Style="{ThemeResource BodyTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis"
+                                                TextWrapping="NoWrap"
+                                                ToolTipService.ToolTip="{Binding FullPath}"
+                                                VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3" Text="{Binding ContainerText, Mode=OneWay}" Style="{StaticResource InspectorCellTextStyle}" />
+                                            <TextBlock Grid.Column="4" Text="{Binding DurationText, Mode=OneWay}" Style="{StaticResource InspectorCellTextStyle}" />
+                                            <TextBlock Grid.Column="5" Text="{Binding ResolutionText, Mode=OneWay}" Style="{StaticResource InspectorCellTextStyle}" />
+                                            <TextBlock Grid.Column="6" Text="{Binding CodecText, Mode=OneWay}" Style="{StaticResource InspectorCellTextStyle}" />
+                                            <TextBlock Grid.Column="7" Text="{Binding BitRateText, Mode=OneWay}" Style="{StaticResource InspectorCellTextStyle}" />
+                                            <TextBlock Grid.Column="8" Text="{Binding SizeText, Mode=OneWay}" Style="{StaticResource InspectorCellTextStyle}" />
+                                            <TextBlock
+                                                Grid.Column="9"
+                                                Text="{Binding StatusText, Mode=OneWay}"
+                                                Style="{StaticResource InspectorCellTextStyle}"
+                                                ToolTipService.ToolTip="{Binding StatusToolTip, Mode=OneWay}" />
+                                        </Grid>
+                                    </ToggleButton>
+
+                                    <StackPanel
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Right"
+                                        Orientation="Horizontal"
+                                        Spacing="4"
+                                        VerticalAlignment="Center">
+                                        <Button
+                                            AutomationProperties.Name="用默认应用打开"
+                                            Command="{Binding OpenWithDefaultAppCommand, Mode=OneWay}"
+                                            Height="32"
+                                            Padding="0"
+                                            ToolTipService.ToolTip="用默认应用打开该文件"
+                                            Width="32">
+                                            <FontIcon FontSize="14" Glyph="&#xE898;" />
+                                        </Button>
+                                        <Button
+                                            AutomationProperties.Name="打开文件所在位置"
+                                            Command="{Binding OpenContainingFolderCommand, Mode=OneWay}"
+                                            Height="32"
+                                            Padding="0"
+                                            ToolTipService.ToolTip="在文件资源管理器中显示该文件"
+                                            Width="32">
+                                            <FontIcon FontSize="14" Glyph="&#xE8B7;" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    Visibility="{Binding DetailVisibility, Mode=OneWay}">
+                                    <Grid
+                                        Padding="16,0"
+                                        ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="32" />
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="2.2*" MinWidth="110" />
+                                            <ColumnDefinition Width="0.8*" />
+                                            <ColumnDefinition Width="Auto" MinWidth="56" />
+                                            <ColumnDefinition Width="1.1*" />
+                                            <ColumnDefinition Width="1.2*" />
+                                            <ColumnDefinition Width="0.8*" />
+                                            <ColumnDefinition Width="0.7*" />
+                                            <ColumnDefinition Width="Auto" MinWidth="56" />
+                                            <!-- Trailing action column; keep its width in sync with the row header buttons. -->
+                                            <ColumnDefinition Width="68" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Grid
+                                            Grid.Column="2"
+                                            Grid.ColumnSpan="8"
+                                            Padding="0,8,0,16">
+                                            <ContentControl
+                                                Content="{Binding Detail, Mode=OneWay}"
+                                                ContentTemplate="{StaticResource InspectionDetailTemplate}"
+                                                HorizontalContentAlignment="Stretch" />
+                                            <InfoBar
+                                                Title="解析失败"
+                                                Message="{Binding ErrorMessage, Mode=OneWay}"
+                                                Severity="Error"
+                                                IsClosable="False"
+                                                IsOpen="True"
+                                                Visibility="{Binding ErrorVisibility, Mode=OneWay}">
+                                                <InfoBar.ActionButton>
+                                                    <Button
+                                                        AutomationProperties.Name="打开日志"
+                                                        Command="{Binding OpenLogCommand, Mode=OneWay}"
+                                                        Content="打开日志"
+                                                        ToolTipService.ToolTip="打开该文件的完整 probe 日志"
+                                                        Visibility="{Binding LogVisibility, Mode=OneWay}" />
+                                                </InfoBar.ActionButton>
+                                            </InfoBar>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <InfoBar
+                    Grid.Row="2"
+                    Margin="12"
+                    VerticalAlignment="Top"
+                    Severity="Informational"
+                    IsOpen="True"
+                    IsClosable="False"
+                    Title="列表为空"
+                    Message="拖入文件或文件夹，或使用右上角的选择按钮。"
+                    Visibility="{Binding EmptyStateVisibility, Mode=OneWay}" />
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

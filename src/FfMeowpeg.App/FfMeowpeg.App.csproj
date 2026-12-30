@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>FfMeowpeg.App</RootNamespace>
+    <AssemblyName>ffMeowpeg</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Embeds the brand icon in the exe itself (Explorer, shortcut, uninstall entry). -->
+    <ApplicationIcon>Assets\Branding\app.ico</ApplicationIcon>
+    <Product>ffMeowpeg</Product>
+    <Company>YeiJ</Company>
+    <Authors>YeiJ</Authors>
+    <Copyright>Copyright (c) 2026 YeiJ</Copyright>
+    <Version>0.1.0</Version>
+    <FileVersion>0.1.0.0</FileVersion>
+    <InformationalVersion>0.1.0</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>true</IncludeSourceRevisionInInformationalVersion>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!--
+      Drops managed satellite assemblies (*.resources.dll) for languages the app
+      does not ship. This is a separate layer from the Windows App SDK MUI
+      pruning in eng\package-portable.ps1: this property governs managed
+      satellites, the script governs the <culture>\*.mui folders in the package
+      root. Extend both when adding a UI language.
+    -->
+    <SatelliteResourceLanguages>zh-CN;zh-TW;en</SatelliteResourceLanguages>
+    <WindowsSdkPackageVersion>10.0.19041.56</WindowsSdkPackageVersion>
+    <EnableMsixTooling>true</EnableMsixTooling>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FfMeowpeg.Core\FfMeowpeg.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    The brand icon is proprietary artwork (see Assets\Branding\LICENSE.txt).
+    app.ico is also embedded as the exe icon above; the runtime needs a real file
+    next to ffMeowpeg.exe because AppWindow.SetIcon takes a path, not a resource.
+  -->
+  <ItemGroup>
+    <Content Include="Assets\Branding\app.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="Assets\Branding\LICENSE.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

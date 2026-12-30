@@ -1,0 +1,20 @@
+ffMeowpeg brand artwork
+=======================
+
+Copyright (c) 2026 YeiJ. All Rights Reserved.
+
+The files in this directory (app.svg, app-32.png, app-64.png, app-128.png,
+app-256.png, app-512.png, app.ico, and any image derived from them) are
+proprietary artwork. They are NOT part of the ffMeowpeg source code and are NOT
+licensed under the Apache License, Version 2.0 that covers the rest of this
+repository (see the LICENSE file in the repository root and the NOTICE file
+next to it).
+
+Permission is granted only to keep these files unmodified as part of an
+official ffMeowpeg release, together with the license notices of that release.
+Copying, modifying, redistributing or reusing them in whole or in part — in
+another project, open source or not — requires prior written permission from
+the copyright holder.
+
+The generator script make-app-ico.py is ordinary build tooling, not artwork,
+and remains under the Apache License, Version 2.0.

@@ -1,0 +1,2684 @@
+{
+  "meta": {
+    "schema_version": 1,
+    "name": "ffmpeg-stderr-rules",
+    "description": "ffmpeg stderr 用户侧翻译规则库：覆盖 NVIDIA / Intel / AMD 硬件加速与 CPU 软解",
+    "match_semantics": {
+      "case_sensitive": false,
+      "line": "同一条消息内任一子串命中即可（OR）",
+      "any_line": "整段 stderr 内至少出现一次",
+      "line_re": "同一行正则，命名组自动注入 vars",
+      "module": "命中行的组件名必须在此列表；无组件标签的行视为 module=null",
+      "not_line": "同一行出现任一则本规则失效",
+      "scope": "line=单行判定（默认）| stream=先过 any_line 再看整段"
+    },
+    "capture_headers": [
+      "-nostdin",
+      "-hide_banner",
+      "-loglevel",
+      "level+info",
+      "-progress",
+      "pipe:1"
+    ],
+    "component_regex": "\\[(?P<module>[A-Za-z0-9_.\\-]+) @ 0x(?P<addr>[0-9a-fA-F]+)\\]",
+    "sanitize": [
+      {
+        "from": "\\[([A-Za-z0-9_.\\-]+) @ 0x[0-9a-fA-F]+\\]",
+        "to": "[$1 @ 0xADDR]"
+      },
+      {
+        "from": "0x[0-9a-fA-F]{6,}",
+        "to": "0xADDR"
+      },
+      {
+        "from": "\\b\\d{2}:\\d{2}:\\d{2}\\.\\d+\\b",
+        "to": "TIME"
+      }
+    ],
+    "root_cause": {
+      "fatal_lines": [
+        "conversion failed!"
+      ],
+      "strategy": "从 fatal 行向上回溯，取第一条 severity=error 且非 fallback 的规则命中",
+      "max_lines_up": 40
+    },
+    "priority_bands": {
+      "exact": "5-19",
+      "specific": "20-49",
+      "generic": "50-199",
+      "warning": "190-299",
+      "fallback": "900-999"
+    },
+    "blame": [
+      "user_input",
+      "file_problem",
+      "environment",
+      "server",
+      "toolchain",
+      "internal"
+    ],
+    "vendor_modules": {
+      "nvidia": [
+        "h264_nvenc",
+        "hevc_nvenc",
+        "av1_nvenc",
+        "nvenc",
+        "h264_cuvid",
+        "hevc_cuvid",
+        "vp9_cuvid",
+        "av1_cuvid",
+        "cuda",
+        "nvdec"
+      ],
+      "intel": [
+        "h264_qsv",
+        "hevc_qsv",
+        "vp9_qsv",
+        "av1_qsv",
+        "mjpeg_qsv",
+        "qsv",
+        "libvpl"
+      ],
+      "amd": [
+        "h264_amf",
+        "hevc_amf",
+        "av1_amf",
+        "amf"
+      ],
+      "vaapi_shared": [
+        "vaapi",
+        "h264_vaapi",
+        "hevc_vaapi",
+        "vp9_vaapi",
+        "av1_vaapi",
+        "AVHWDeviceContext"
+      ],
+      "cpu": [
+        "libx264",
+        "libx265",
+        "libsvtav1",
+        "libaom-av1",
+        "libvpx",
+        "libvpx-vp9",
+        "mpeg4",
+        "aac"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "cli.unrecognized_option",
+      "stage": "cli",
+      "severity": "error",
+      "priority": 40,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "unrecognized option '(?P<opt>[^']+)'"
+        ]
+      },
+      "zh": {
+        "title": "命令里有 ffmpeg 不认识的参数",
+        "detail": "参数 {opt} 不存在。常见原因：拼写错误，或者它是某个编码器专属参数（如 preset）却被放在全局位置。",
+        "fix": [
+          "检查参数名拼写",
+          "编码器专属参数要写在对应 -c:v 之后"
+        ]
+      }
+    },
+    {
+      "id": "cli.missing_argument",
+      "stage": "cli",
+      "severity": "error",
+      "priority": 40,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "missing argument for option '(?P<opt>[^']+)'"
+        ]
+      },
+      "zh": {
+        "title": "参数后面缺了值",
+        "detail": "参数 {opt} 后面没有跟取值，比如只写了 -ss 没写时间。",
+        "fix": [
+          "补上取值：-ss 00:00:05"
+        ]
+      }
+    },
+    {
+      "id": "cli.option_not_found",
+      "stage": "cli",
+      "severity": "error",
+      "priority": 60,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "option not found"
+        ]
+      },
+      "zh": {
+        "title": "选项不存在",
+        "detail": "这个 ffmpeg 版本里没有该选项，可能是版本差异或拼写问题。",
+        "fix": [
+          "ffmpeg -h full 查可用选项"
+        ]
+      }
+    },
+    {
+      "id": "cli.trailing_option",
+      "stage": "cli",
+      "severity": "warning",
+      "priority": 55,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "trailing option(s) found in the command"
+        ]
+      },
+      "zh": {
+        "title": "参数位置放错了，可能被忽略",
+        "detail": "有选项写在输出文件之后，ffmpeg 不会生效。视频/音频/编码参数属于输出侧，-ss/-t 在输入侧和输出侧含义不同。",
+        "fix": [
+          "把所有选项移到输出文件名之前"
+        ]
+      }
+    },
+    {
+      "id": "cli.split_args_failed",
+      "stage": "cli",
+      "severity": "error",
+      "priority": 45,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "error splitting the argument list"
+        ]
+      },
+      "zh": {
+        "title": "参数切分失败",
+        "detail": "多半是引号或反斜杠转义问题，Windows 路径里的反斜杠最容易触发。",
+        "fix": [
+          "路径改用正斜杠或双反斜杠",
+          "含空格的路径整体加引号"
+        ]
+      }
+    },
+    {
+      "id": "cli.no_output",
+      "stage": "cli",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "at least one output file must be specified"
+        ]
+      },
+      "zh": {
+        "title": "没有指定输出文件",
+        "detail": "命令结尾缺少输出文件名。",
+        "fix": [
+          "在命令末尾加上输出路径，例如 out.mp4"
+        ]
+      }
+    },
+    {
+      "id": "cli.unknown_output_format",
+      "stage": "cli",
+      "severity": "error",
+      "priority": 30,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "unable to find a suitable output format for '(?P<path>[^']+)'",
+          "unable to choose an output format for '(?P<path>[^']+)'"
+        ]
+      },
+      "zh": {
+        "title": "识别不出输出格式",
+        "detail": "输出文件名 {path} 没有可用扩展名，ffmpeg 猜不出要封装成什么。",
+        "fix": [
+          "补上扩展名（.mp4/.mkv/.mov）",
+          "或显式指定 -f mp4"
+        ]
+      }
+    },
+    {
+      "id": "input.not_found",
+      "stage": "input",
+      "severity": "error",
+      "priority": 30,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "no such file or directory"
+        ],
+        "not_line": [
+          "/dev/",
+          "cannot open display"
+        ]
+      },
+      "zh": {
+        "title": "找不到输入文件",
+        "detail": "路径不存在，或者相对路径的当前工作目录不对。",
+        "fix": [
+          "确认文件确实存在且扩展名正确",
+          "改用绝对路径"
+        ]
+      }
+    },
+    {
+      "id": "input.permission_denied",
+      "stage": "input",
+      "severity": "error",
+      "priority": 25,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "permission denied"
+        ]
+      },
+      "zh": {
+        "title": "没有读权限",
+        "detail": "文件或设备存在但当前用户无权访问，也可能是被其他进程独占。",
+        "fix": [
+          "检查文件权限 chmod / ACL",
+          "SELinux 或容器挂载限制",
+          "确认文件未被占用"
+        ]
+      }
+    },
+    {
+      "id": "input.is_directory",
+      "stage": "input",
+      "severity": "error",
+      "priority": 25,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "is a directory"
+        ]
+      },
+      "zh": {
+        "title": "传进来的是文件夹",
+        "detail": "需要指定具体的媒体文件，而不是目录。",
+        "fix": [
+          "选择目录下的具体文件，或改用批量处理"
+        ]
+      }
+    },
+    {
+      "id": "input.invalid_data_probe",
+      "stage": "probe",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": false,
+      "match": {
+        "line": [
+          "invalid data found when processing input",
+          "corrupt"
+        ],
+        "not_line": [
+          "error while decoding",
+          "error submitting packet to decoder"
+        ]
+      },
+      "zh": {
+        "title": "文件不是有效音视频，或已损坏",
+        "detail": "ffmpeg 连容器头都读不出来。常见于下载不完整、扩展名与真实格式不符、文件被改名为 mp4 但其实不是。",
+        "fix": [
+          "用原工具重新导出，或重新下载",
+          "确认扩展名与真实格式一致",
+          "损坏文件可试 -err_detect ignore_err"
+        ]
+      }
+    },
+    {
+      "id": "input.empty_file",
+      "stage": "input",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": false,
+      "match": {
+        "line": [
+          "error opening input: end of file"
+        ]
+      },
+      "zh": {
+        "title": "文件是空的或只有文件头",
+        "detail": "文件大小为 0，或者 m3u8/ts 只下载到了索引没有实际分片。",
+        "fix": [
+          "检查文件大小是否正常",
+          "流媒体请确认已完整下载"
+        ]
+      }
+    },
+    {
+      "id": "input.invalid_argument_open",
+      "stage": "input",
+      "severity": "error",
+      "priority": 35,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "error opening input: invalid argument"
+        ]
+      },
+      "zh": {
+        "title": "输入参数不合法",
+        "detail": "常见于把滤镜串当成输入、URL 少了协议前缀、或 -ss 位置放错。",
+        "fix": [
+          "-i 后面必须是文件或 URL，不能是滤镜表达式",
+          "URL 要带 http:// / rtsp:// 等协议头"
+        ]
+      }
+    },
+    {
+      "id": "input.already_exists_prompt",
+      "stage": "input",
+      "severity": "warning",
+      "priority": 10,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "file '(?P<path>.+?)' already exists\\. overwrite"
+        ]
+      },
+      "zh": {
+        "title": "输出文件已存在，在等确认",
+        "detail": "ffmpeg 正在等待 y/N 输入，界面看起来像卡住了。",
+        "fix": [
+          "自动化场景请加 -y 覆盖或 -n 跳过"
+        ]
+      }
+    },
+    {
+      "id": "input.too_many_files",
+      "stage": "input",
+      "severity": "error",
+      "priority": 30,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "too many open files"
+        ]
+      },
+      "zh": {
+        "title": "打开的文件句柄过多",
+        "detail": "批量任务并发太高，超出了系统上限。",
+        "fix": [
+          "降低并发数",
+          "提高 ulimit -n"
+        ]
+      }
+    },
+    {
+      "id": "input.arg_list_too_long",
+      "stage": "input",
+      "severity": "error",
+      "priority": 30,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "argument list too long"
+        ]
+      },
+      "zh": {
+        "title": "参数太长超出系统限制",
+        "detail": "滤镜图过大或者批量文件过多。",
+        "fix": [
+          "把滤镜图写入文件，用 -filter_complex_script 传入"
+        ]
+      }
+    },
+    {
+      "id": "input.device_missing",
+      "stage": "input",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "cannot open video device",
+          "/dev/video",
+          "cannot open audio device"
+        ],
+        "any_line": [
+          "no such file or directory",
+          "no such device"
+        ]
+      },
+      "zh": {
+        "title": "采集设备不存在",
+        "detail": "摄像头或麦克风没接上、没被系统识别，或容器里没有映射设备节点。",
+        "fix": [
+          "列举可用设备后重新选择",
+          "容器需 --device 挂载 /dev/video* 或音频 socket"
+        ]
+      }
+    },
+    {
+      "id": "input.device_busy",
+      "stage": "input",
+      "severity": "error",
+      "priority": 22,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "device or resource busy"
+        ]
+      },
+      "zh": {
+        "title": "设备被占用",
+        "detail": "别的程序（浏览器、会议软件）正独占这个摄像头或声卡。",
+        "fix": [
+          "关闭占用程序后重试"
+        ]
+      }
+    },
+    {
+      "id": "input.no_display",
+      "stage": "input",
+      "severity": "error",
+      "priority": 22,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "cannot open display"
+        ]
+      },
+      "zh": {
+        "title": "没有可用的图形界面",
+        "detail": "屏幕录制需要图形会话，在无桌面或服务端环境里拿不到 display。",
+        "fix": [
+          "在有桌面会话的用户下运行",
+          "或改用 kmsgrab / 虚拟帧缓冲"
+        ]
+      }
+    },
+    {
+      "id": "container.moov_missing",
+      "stage": "probe",
+      "severity": "error",
+      "priority": 5,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": false,
+      "match": {
+        "line": [
+          "moov atom not found"
+        ]
+      },
+      "zh": {
+        "title": "视频索引缺失，文件没写完",
+        "detail": "MP4 的 moov 索引在文件尾部，录制中断、断电、下载未完成都会导致它不存在。",
+        "fix": [
+          "找原始完整文件重新导出",
+          "尝试 untrunc / recover_mp4 修复",
+          "部分可读时用 -err_detect ignore_err 抢救"
+        ]
+      }
+    },
+    {
+      "id": "container.codec_params_unknown",
+      "stage": "probe",
+      "severity": "error",
+      "priority": 18,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "could not find codec parameters for stream (?P<stream>\\d+(?::\\d+)?)"
+        ]
+      },
+      "zh": {
+        "title": "读不到流的编码参数（第 {stream} 路）",
+        "detail": "分辨率、采样率等关键信息缺失，通常是文件残缺或封装不规范。",
+        "fix": [
+          "确认文件完整",
+          "尝试先转封装再处理"
+        ]
+      }
+    },
+    {
+      "id": "container.map_no_streams",
+      "stage": "probe",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "stream map '?(?P<map>[^' ]+)'? matches no streams"
+        ]
+      },
+      "zh": {
+        "title": "要输出的流在源里不存在",
+        "detail": "-map 指定的 {map} 没有对应流。源里可能没有音频、或字幕是独立文件。",
+        "fix": [
+          "先用 ffprobe -show_streams 查看实际流编号",
+          "需要容错时给 -map 加尾部 ?"
+        ]
+      }
+    },
+    {
+      "id": "container.codec_tag_missing",
+      "stage": "probe",
+      "severity": "error",
+      "priority": 10,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "could not find tag for codec (?P<codec>[a-z0-9_\\-]+) in stream #?(?P<stream>\\d+(?::\\d+)?)"
+        ]
+      },
+      "zh": {
+        "title": "封装格式装不下这种编码",
+        "detail": "{codec} 不能被当前容器容纳（典型：mp4 里放 pcm 音频或 vp9）。",
+        "fix": [
+          "改用 -c 转成容器支持的编码",
+          "或换成 .mkv 封装"
+        ]
+      }
+    },
+    {
+      "id": "container.webm_codec_unsupported",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": true,
+      "match": {
+        "line": [
+          "only vp8 or vp9 or av1 video and vorbis or opus audio"
+        ]
+      },
+      "zh": {
+        "title": "WebM 容器不支持所选音视频编码",
+        "detail": "WebM 只允许 VP8/VP9/AV1 视频、Vorbis/Opus 音频和 WebVTT 字幕。",
+        "fix": [
+          "视频改用 VP9/AV1，音频改用 Opus",
+          "或把输出格式改为 MKV/MP4"
+        ]
+      }
+    },
+    {
+      "id": "container.unsupported_codec_id",
+      "stage": "probe",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "unsupported codec with id (?P<id>\\d+)"
+        ]
+      },
+      "zh": {
+        "title": "遇到不认识的编码（id {id}）",
+        "detail": "私有或非常规编码，当前 ffmpeg 没有对应解码器。",
+        "fix": [
+          "换用全功能构建的 ffmpeg",
+          "或用原始工具转码"
+        ]
+      }
+    },
+    {
+      "id": "container.packet_truncated",
+      "stage": "decode",
+      "severity": "warning",
+      "priority": 200,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line": [
+          "truncating packet of size"
+        ]
+      },
+      "zh": {
+        "title": "数据包被截断（已跳过）",
+        "detail": "文件不完整导致个别包长度异常，ffmpeg 已容错继续，个别画面可能花屏。",
+        "fix": [
+          "可继续输出，忽略即可"
+        ]
+      }
+    },
+    {
+      "id": "container.dts_non_monotonic",
+      "stage": "decode",
+      "severity": "warning",
+      "priority": 190,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "non-monotonous dts in output stream (?P<stream>\\d+:\\d+); previous: (?P<prev>-?\\d+), current: (?P<cur>-?\\d+)"
+        ]
+      },
+      "zh": {
+        "title": "时间戳错乱（已自动修正）",
+        "detail": "第 {stream} 路的时间戳从 {prev} 倒退到 {cur}，多见于多段拼接或录屏中断。输出可能音画不同步。",
+        "fix": [
+          "加 -fflags +genpts 重新生成时间戳",
+          "多段素材先用 concat 规范后再处理"
+        ]
+      }
+    },
+    {
+      "id": "container.bad_interleave",
+      "stage": "decode",
+      "severity": "warning",
+      "priority": 195,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line": [
+          "a-v desync due to badly interleaved input"
+        ]
+      },
+      "zh": {
+        "title": "音视频交错排布异常",
+        "detail": "源文件的音视频数据排布不规范，可能导致播放不同步。",
+        "fix": [
+          "属源文件缺陷，可继续处理"
+        ]
+      }
+    },
+    {
+      "id": "container.seek_failed",
+      "stage": "decode",
+      "severity": "warning",
+      "priority": 60,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line": [
+          "could not seek to position",
+          "error while seeking"
+        ]
+      },
+      "zh": {
+        "title": "定位失败，索引可能损坏",
+        "detail": "跳转到指定时间点失败，通常发生在没有索引或索引损坏的文件上。",
+        "fix": [
+          "把 -ss 放到 -i 之前（输入侧定位）",
+          "或先重封装生成正常索引"
+        ]
+      }
+    },
+    {
+      "id": "decode.stream_failed",
+      "stage": "decode",
+      "severity": "error",
+      "priority": 16,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "error while decoding stream #(?P<stream>\\d+:\\d+): (?P<reason>.+)"
+        ]
+      },
+      "zh": {
+        "title": "解码第 {stream} 路时出错",
+        "detail": "容器能被识别，但码流数据本身损坏。注意这是“解码失败”，与“文件根本不是音视频”不同。",
+        "fix": [
+          "加 -err_detect ignore_err 跳过坏帧",
+          "若可播放，尝试直接 -c copy 转封装避开解码"
+        ]
+      }
+    },
+    {
+      "id": "decode.submit_packet_failed",
+      "stage": "decode",
+      "severity": "error",
+      "priority": 16,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line": [
+          "error submitting packet to decoder"
+        ]
+      },
+      "zh": {
+        "title": "解码器拒收数据包",
+        "detail": "码流损坏或时间戳异常，解码器无法接收该包。",
+        "fix": [
+          "加 -err_detect ignore_err 跳过坏帧",
+          "只要副本时可改用 -c copy 转封装"
+        ]
+      }
+    },
+    {
+      "id": "decode.macroblock_error",
+      "stage": "decode",
+      "severity": "warning",
+      "priority": 210,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line": [
+          "error while decoding mb",
+          "decode_slice_header error"
+        ]
+      },
+      "zh": {
+        "title": "个别画面块解码出错",
+        "detail": "坏帧位置，该处画面会出现花屏或短暂黑屏，其它部分正常。",
+        "fix": [
+          "可忽略；在意画质需重新获取源文件"
+        ]
+      }
+    },
+    {
+      "id": "decode.aac_channel_element",
+      "stage": "decode",
+      "severity": "warning",
+      "priority": 205,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "channel element (?P<ce>[\\d.]+) is not allocated"
+        ]
+      },
+      "zh": {
+        "title": "AAC 音频数据损坏",
+        "detail": "音频码流结构异常，可能出现爆音或静音段。",
+        "fix": [
+          "用 -c:a copy 绕过解码",
+          "或换用其它音轨"
+        ]
+      }
+    },
+    {
+      "id": "decode.nal_invalid",
+      "stage": "decode",
+      "severity": "warning",
+      "priority": 205,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "invalid nal unit size",
+          "missing picture in access unit",
+          "no frame!"
+        ]
+      },
+      "zh": {
+        "title": "H.264 码流结构损坏",
+        "detail": "NAL 单元长度异常或缺失图像单元，通常是文件截断或损坏。",
+        "fix": [
+          "加 -err_detect ignore_err",
+          "尽量只能部分恢复"
+        ]
+      }
+    },
+    {
+      "id": "decode.hw_surfaces_exhausted",
+      "stage": "decode",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "no decoder surfaces left"
+        ]
+      },
+      "zh": {
+        "title": "硬件解码器可用缓冲耗尽",
+        "detail": "硬解表面池不够用，常见于高码率 4K 或多路并发。",
+        "fix": [
+          "减少并发",
+          "或改回 CPU 软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "decode.hw_transfer_failed",
+      "stage": "decode",
+      "severity": "error",
+      "priority": 18,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "failed to transfer data to hw decoder",
+          "failed to transfer frame",
+          "av_hwframe_transfer_data"
+        ]
+      },
+      "zh": {
+        "title": "帧在显存和内存之间搬运失败",
+        "detail": "硬件解码或上传过程中数据拷贝出错，多因驱动异常或显存不足。",
+        "fix": [
+          "更新显卡驱动",
+          "降低并发或分辨率",
+          "回退到 CPU 软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "decode.hwaccel_init_failed",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 14,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "failed setup for format (?P<fmt>[a-z0-9_]+): hwaccel initialisation returned error"
+        ]
+      },
+      "zh": {
+        "title": "{fmt} 硬件加速初始化失败",
+        "detail": "硬解链路没能建立：驱动、设备节点或权限有问题，也可能是这张卡不支持该编码的硬解。",
+        "fix": [
+          "更新显卡驱动",
+          "确认 /dev/dri 与用户组权限",
+          "改用软解或换用对应厂商的编码器"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "decode.device_setup_failed",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "device setup failed for decoder on input stream #(?P<stream>\\d+:\\d+)"
+        ]
+      },
+      "zh": {
+        "title": "解码器绑定硬件设备失败（第 {stream} 路）",
+        "detail": "ffmpeg 6 及以上要求显式指定硬件设备，未指定或指定错误都会这样。",
+        "fix": [
+          "显式加 -hwaccel vaapi -hwaccel_device /dev/dri/renderD128",
+          "或 qsv/cuda 对应设备参数",
+          "直接去掉 -hwaccel 用软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "decode.no_device_for_decoder",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "no device available for decoder: device type (?P<type>[a-z0-9_]+) needed for codec (?P<codec>[a-z0-9_]+)"
+        ]
+      },
+      "zh": {
+        "title": "选了 {type} 编码器但没给设备",
+        "detail": "使用 {codec} 的硬件编码器时必须先声明硬件设备，ffmpeg 6+ 不再自动选择。",
+        "fix": [
+          "加 -hwaccel {type} 及对应设备参数",
+          "或改用软件编码器"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.nvidia.lib_missing",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "nvidia",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "cannot load libcuda.so.1",
+          "cannot load libnvidia-encode.so.1",
+          "cannot load nvcuda.dll",
+          "cannot load nvEncodeAPI64.dll"
+        ]
+      },
+      "zh": {
+        "title": "NVIDIA 驱动库加载失败",
+        "detail": "当前环境找不到 CUDA / NVENC 运行库，等于没有可用的 NVIDIA 驱动。容器里最常见的是没加 --gpus 或没装驱动。",
+        "fix": [
+          "安装或更新 NVIDIA 驱动",
+          "Docker 需 --gpus all 并装 nvidia-container-toolkit",
+          "确认 nvidia-smi 能正常输出"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.nvidia.no_capable_device",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 9,
+      "vendor": "nvidia",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "no nvenc capable devices found"
+        ]
+      },
+      "zh": {
+        "title": "没有支持 NVENC 的显卡",
+        "detail": "卡太老（Kepler 及更早不支持 NVENC）或当前是核显/服务器版无编码单元。",
+        "fix": [
+          "改用 CPU 软解编码",
+          "确认显卡型号是否支持 NVENC"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.nvidia.nvenc_api_too_old",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 7,
+      "vendor": "nvidia",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "driver does not support the required nvenc api version"
+        ]
+      },
+      "zh": {
+        "title": "NVIDIA 驱动太旧，NVENC 接口版本不足",
+        "detail": "ffmpeg 编译时使用的 NVENC API 比驱动提供的更新，两者版本对不上。",
+        "fix": [
+          "升级 NVIDIA 驱动",
+          "或换用与驱动匹配的 ffmpeg 构建"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.nvidia.driver_too_old",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 7,
+      "vendor": "nvidia",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "the minimum required nvidia driver for nvenc is (?P<ver>[\\d.]+)"
+        ]
+      },
+      "zh": {
+        "title": "NVIDIA 驱动低于最低要求",
+        "detail": "NVENC 要求驱动版本不低于 {ver}。",
+        "fix": [
+          "升级到 {ver} 或更新版本"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.nvidia.session_limit",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 6,
+      "vendor": "nvidia",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "openencodesessionex failed: out of memory \\((?P<code>\\d+)\\)"
+        ]
+      },
+      "zh": {
+        "title": "NVENC 会话数达到上限",
+        "detail": "不是真的内存不足：消费级显卡驱动限制同时编码路数（通常 2~8 路），或驱动与显卡不匹配。",
+        "fix": [
+          "降低同时编码的任务数",
+          "换用专业卡或打驱动补丁",
+          "多路转码改用 CPU 软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.nvidia.initialize_encoder_failed",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "nvidia",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "initializeencoder failed"
+        ]
+      },
+      "zh": {
+        "title": "NVENC 编码器初始化失败",
+        "detail": "参数不被硬件接受：分辨率超限、像素格式或 profile 不支持（例如老卡做 10bit / 4:4:4）、码率或 GOP 设置越界。",
+        "fix": [
+          "改用 yuv420p 与 main profile",
+          "分辨率降到 4096 以内",
+          "10bit 需求改用 hevc_nvenc 或软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.nvidia.cuvid_failed",
+      "stage": "decode",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "nvidia",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "cuvidcreatedecoder",
+          "cuvidcreatevideoparser"
+        ]
+      },
+      "zh": {
+        "title": "NVDEC 创建解码器失败",
+        "detail": "这张卡不支持该编码/分辨率/色深组合的硬解，或 CUDA 上下文异常。",
+        "fix": [
+          "去掉 -c:v h264_cuvid 改用软解",
+          "确认显卡支持该格式的 NVDEC"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.intel.mfx_session_unsupported",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "intel",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "mfx session: unsupported (-3)",
+          "mfx session: device failed (-17)",
+          "mfx session: not found (-9)",
+          "error creating a mfx session"
+        ]
+      },
+      "zh": {
+        "title": "Intel 媒体引擎会话初始化失败",
+        "detail": "unsupported(-3) 多为驱动不支持该编码/色深；device failed(-17) 多为驱动或权限异常；not found(-9) 表示缺少 Media SDK/oneVPL 运行库。",
+        "fix": [
+          "安装 intel-media-driver 与 libvpl",
+          "确认核显已启用并加入 render 组",
+          "10bit HEVC 需较新的 iGPU"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.intel.lib_missing",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "intel",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "cannot load libmfx",
+          "cannot load libvpl"
+        ]
+      },
+      "zh": {
+        "title": "缺少 Intel 媒体运行库",
+        "detail": "OneVPL / Media SDK 未安装，QSV 无法工作。",
+        "fix": [
+          "安装 libvpl 与对应驱动",
+          "旧平台需 libmfx"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.intel.d3d11_device_failed",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "intel",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "d3d11"
+        ],
+        "any_line": [
+          "failed to create",
+          "device creation failed"
+        ]
+      },
+      "zh": {
+        "title": "D3D11 设备创建失败（Windows）",
+        "detail": "显卡驱动异常、远程桌面会话不支持硬件加速、或核显被禁用。",
+        "fix": [
+          "更新 Intel 驱动",
+          "远程桌面下改用软解",
+          "确认在本地物理会话运行"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.amd.amf_dll_missing",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "amd",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "amfrt64.dll",
+          "amfrt32.dll"
+        ]
+      },
+      "zh": {
+        "title": "找不到 AMD AMF 运行库",
+        "detail": "AMF 只在 Windows + AMD 驱动完整安装时可用；Linux 上不存在 AMF。",
+        "fix": [
+          "安装完整版 Adrenalin 驱动",
+          "Linux 请改用 vaapi 编码器"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.amd.amf_init_failed",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 13,
+      "vendor": "amd",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "amf initialisation failed",
+          "amf encoder",
+          "createcomponent(amfvideoencoder"
+        ],
+        "module": [
+          "h264_amf",
+          "hevc_amf",
+          "av1_amf"
+        ]
+      },
+      "zh": {
+        "title": "AMD AMF 编码器初始化失败",
+        "detail": "参数不被硬件接受，或该显卡不支持所选编码（如老卡做 AV1/10bit）。",
+        "fix": [
+          "改用 yuv420p 与 main profile",
+          "AV1 编码需 RX 7000 系",
+          "回退 CPU 软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.amd.amf_tenbit_driver_too_old",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 7,
+      "vendor": "amd",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "10-bit encoder is not supported by AMD GPU drivers versions lower than 23.30"
+        ],
+        "module": [
+          "h264_amf",
+          "hevc_amf",
+          "av1_amf"
+        ]
+      },
+      "zh": {
+        "title": "AMD 驱动低于 23.30，无法做 AMF 10-bit 编码",
+        "detail": "ffmpeg 的 AMF 编码器要求 Adrenalin 23.30 或更高版本才允许 10-bit 编码。",
+        "fix": [
+          "升级 AMD 驱动到 23.30 或更新版本",
+          "或改为 8-bit 编码，或回退 CPU 软解（libx265）"
+        ]
+      }
+    },
+    {
+      "id": "hw.vaapi.connect_failed",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 9,
+      "vendor": "amd",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "failed to initialise vaapi connection"
+        ]
+      },
+      "zh": {
+        "title": "VAAPI 连接失败",
+        "detail": "AMD（或 Intel）开源驱动未生效，常见于没装 Mesa VA 驱动、用了闭源驱动的旧版本，或容器里没有 /dev/dri。",
+        "fix": [
+          "安装 mesa-va-drivers / libva-intel-driver",
+          "确认 vainfo 能列出 profile",
+          "容器映射 --device /dev/dri"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.vaapi.no_display",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 10,
+      "vendor": "amd",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "no va display found"
+        ]
+      },
+      "zh": {
+        "title": "找不到 VAAPI 显示设备",
+        "detail": "指定的渲染节点不存在，或当前用户无权访问。",
+        "fix": [
+          "把用户加入 render/video 组",
+          "显式指定 -vaapi_device /dev/dri/renderD128",
+          "确认节点存在"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.vaapi.profile_unsupported",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 11,
+      "vendor": "amd",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "no usable encoding profile found",
+          "vaapi driver doesn't support this profile",
+          "unsupported profile"
+        ]
+      },
+      "zh": {
+        "title": "硬件不支持这个编码 profile",
+        "detail": "例如老 AMD 卡不支持 HEVC 10bit、或 AV1 编码。",
+        "fix": [
+          "降到 main profile / yuv420p",
+          "或改用 CPU 软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.vaapi.upload_failed",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 16,
+      "vendor": "amd",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "failed to upload frame",
+          "vaexportsurfacehandle",
+          "failed to map frame"
+        ]
+      },
+      "zh": {
+        "title": "帧上传到显存失败",
+        "detail": "像素格式或分辨率不被硬件接受，或显存不足。",
+        "fix": [
+          "在 hwupload 前插入 format=nv12",
+          "降低分辨率",
+          "回退软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.generic.pixfmt_convert",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 17,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "impossible to convert between the formats supported by the filter '(?P<a>[^']+)' and the filter '(?P<b>[^']+)'"
+        ]
+      },
+      "zh": {
+        "title": "滤镜之间的像素格式接不上",
+        "detail": "{a} 输出和 {b} 期望的格式不一致，硬件帧（hw）与内存帧混用是最常见原因。",
+        "fix": [
+          "硬件帧上做滤镜用 hwupload_cuda / format=nv12",
+          "需要软件滤镜时插入 hwdownload,format=nv12",
+          "或直接去掉 -hwaccel_output_format"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "hw.generic.device_creation_failed",
+      "stage": "hw_device",
+      "severity": "error",
+      "priority": 13,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "device creation failed: (?P<errno>-?\\d+)"
+        ]
+      },
+      "zh": {
+        "title": "创建硬件设备失败（错误码 {errno}）",
+        "detail": "-16 通常是设备被占用，-12 是内存不足，-2 是设备不存在。",
+        "fix": [
+          "检查设备节点与占用情况",
+          "确认驱动正常",
+          "回退 CPU 软解"
+        ]
+      },
+      "fallback": true
+    },
+    {
+      "id": "filter.width_not_even",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 6,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "width not divisible by 2 (?:\\((?P<w>\\d+)x(?P<h>\\d+)\\))?"
+        ]
+      },
+      "zh": {
+        "title": "画面宽度必须是偶数",
+        "detail": "H.264/HEVC 的 4:2:0 色度采样要求宽高都能被 2 整除，当前宽度是 {w}。",
+        "fix": [
+          "用 scale=trunc(iw/2)*2:trunc(ih/2)*2",
+          "或写 scale=-2:720 让宽度自动取偶数"
+        ]
+      },
+      "auto_fix_args": [
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+      ]
+    },
+    {
+      "id": "filter.height_not_even",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 6,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "height not divisible by 2 (?:\\((?P<w>\\d+)x(?P<h>\\d+)\\))?"
+        ]
+      },
+      "zh": {
+        "title": "画面高度必须是偶数",
+        "detail": "4:2:0 要求宽高为偶数，当前高度是 {h}。录屏或裁剪后最容易出现。",
+        "fix": [
+          "用 scale=trunc(iw/2)*2:trunc(ih/2)*2",
+          "或写 scale=1280:-2 让高度自动取偶数"
+        ]
+      },
+      "auto_fix_args": [
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+      ]
+    },
+    {
+      "id": "filter.no_such_filter",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "no such filter: '(?P<name>[^']+)'"
+        ]
+      },
+      "zh": {
+        "title": "没有这个滤镜",
+        "detail": "滤镜名 {name} 不存在。两种情况：拼写错误，或当前 ffmpeg 构建没编译它（如字幕 / 硬件滤镜）。",
+        "fix": [
+          "检查滤镜名拼写",
+          "换用全功能静态构建的 ffmpeg"
+        ]
+      }
+    },
+    {
+      "id": "filter.unconnected_output",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "has an unconnected output",
+          "cannot find a matching stream for unlabeled input pad"
+        ]
+      },
+      "zh": {
+        "title": "滤镜图接线不完整",
+        "detail": "滤镜的输入或输出标签没有接到下一级，通常在 [0:v]、[1:a] 这类 label 拼错或漏写时出现。",
+        "fix": [
+          "检查每个 [label] 是否成对出现",
+          "确认 -map 里引用的标签存在"
+        ]
+      }
+    },
+    {
+      "id": "filter.init_complex_failed",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 30,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "error initializing complex filters"
+        ]
+      },
+      "zh": {
+        "title": "滤镜图初始化失败",
+        "detail": "参数不合法，或同一命令里同时用了 -vf 和 -filter_complex（两者不能共存）。",
+        "fix": [
+          "只保留一种滤镜体系",
+          "滤波器串里的逗号冒号需要正确转义"
+        ]
+      }
+    },
+    {
+      "id": "filter.reinit_failed",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 18,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "error reinitializing filters",
+          "failed to inject frame into filter network"
+        ]
+      },
+      "zh": {
+        "title": "运行中滤波链重建失败",
+        "detail": "视频中途分辨率或像素格式变化（不同素材拼接）导致滤镜需要重建但失败。",
+        "fix": [
+          "在滤镜前统一尺寸：scale=w:h:force_original_aspect_ratio=decrease,setsar=1",
+          "或先规范素材再合并"
+        ]
+      }
+    },
+    {
+      "id": "filter.expression_invalid",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 35,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "invalid expression",
+          "undefined constant or missing",
+          "invalid argument in filter"
+        ]
+      },
+      "zh": {
+        "title": "滤镜表达式写错",
+        "detail": "表达式语法错误，多因括号不配对或逗号、冒号在滤镜串里没转义。",
+        "fix": [
+          "滤镜串内的逗号写成 \\, 冒号写成 \\:",
+          "用单引号包裹整条滤镜"
+        ]
+      }
+    },
+    {
+      "id": "filter.oom",
+      "stage": "filter",
+      "severity": "error",
+      "priority": 19,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "error while filtering"
+        ],
+        "any_line": [
+          "cannot allocate memory",
+          "out of memory"
+        ]
+      },
+      "zh": {
+        "title": "滤镜处理时内存不足",
+        "detail": "大分辨率叠加 tblend、zoompan 这类高内存滤镜时容易发生。",
+        "fix": [
+          "降低输出分辨率",
+          "分段处理再拼接",
+          "增加可用内存"
+        ]
+      }
+    },
+    {
+      "id": "encoder.unknown_encoder",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 7,
+      "vendor": "any",
+      "blame": "toolchain",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "unknown encoder '(?P<name>[^']+)'"
+        ]
+      },
+      "zh": {
+        "title": "当前 ffmpeg 没有这个编码器",
+        "detail": "{name} 未编译进来。系统源里的 ffmpeg 常缺少 nvenc/qsv/amf/x265 等非自由组件。",
+        "fix": [
+          "换用全功能静态构建（含 --enable-nvenc/nonfree）",
+          "或改用已存在的编码器"
+        ]
+      }
+    },
+    {
+      "id": "encoder.unknown_decoder",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 7,
+      "vendor": "any",
+      "blame": "toolchain",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "unknown decoder '(?P<name>[^']+)'"
+        ]
+      },
+      "zh": {
+        "title": "当前 ffmpeg 没有这个解码器",
+        "detail": "{name} 未编译进来，也可能是硬件解码器的名字写错。",
+        "fix": [
+          "换全功能构建",
+          "确认 -c:v 的值是解码器名而不是编码器名"
+        ]
+      }
+    },
+    {
+      "id": "encoder.auto_selection_failed",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "toolchain",
+      "retryable": false,
+      "match": {
+        "line": [
+          "automatic encoder selection failed"
+        ]
+      },
+      "zh": {
+        "title": "封装没有默认编码器，需手动指定",
+        "detail": "输出容器没有可自动选用的编码器，通常是构建里把默认编码器关掉了。",
+        "fix": [
+          "显式指定 -c:v libx264 -c:a aac"
+        ]
+      }
+    },
+    {
+      "id": "encoder.open_failed_generic",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 55,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "error while opening encoder for output stream #?(?P<stream>\\d+:\\d+)"
+        ]
+      },
+      "zh": {
+        "title": "编码器初始化失败（第 {stream} 路）",
+        "detail": "最常见的泛化错误，真正原因在上方带组件名的那条消息里：分辨率、像素格式、profile、码率、GOP 不合法。",
+        "fix": [
+          "查看上一条 [libx264] / [h264_nvenc] 等组件的具体报错",
+          "优先排查奇数分辨率与非 yuv420p 格式"
+        ]
+      }
+    },
+    {
+      "id": "encoder.pix_fmt_incompatible",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "incompatible pixel format",
+          "unknown pixel format"
+        ]
+      },
+      "zh": {
+        "title": "像素格式与编码器不匹配",
+        "detail": "编码器不支持当前像素格式（例如 10bit 源配 8bit 编码器）。",
+        "fix": [
+          "显式加 -pix_fmt yuv420p（或编码器支持的格式）",
+          "10bit 内容改用支持 10bit 的编码器"
+        ]
+      }
+    },
+    {
+      "id": "encoder.mb_rate_level",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "cpu",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "mb rate \\((?P<rate>\\d+)\\) > level limit \\((?P<limit>\\d+)\\)"
+        ]
+      },
+      "zh": {
+        "title": "分辨率×帧率超过了 H.264 Level 上限",
+        "detail": "当前宏块率 {rate}，所选 level 只支持到 {limit}。",
+        "fix": [
+          "提高 level：-level 5.1",
+          "或降低分辨率 / 帧率"
+        ]
+      }
+    },
+    {
+      "id": "encoder.invalid_profile",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "invalid profile:?\\s*'?(?P<profile>[A-Za-z0-9_]+)'?"
+        ]
+      },
+      "zh": {
+        "title": "编码器不支持 profile“{profile}”",
+        "detail": "所选 profile {profile} 不被当前编码器支持（例如给 H.264 指定 main10）。",
+        "fix": [
+          "改用编码器支持的 profile（H.264: high/main，HEVC 10bit: main10）",
+          "或去掉 -profile:v 让编码器自动选择"
+        ]
+      }
+    },
+    {
+      "id": "encoder.bitrate_low_unit",
+      "stage": "encoder",
+      "severity": "warning",
+      "priority": 15,
+      "vendor": "cpu",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "bitrate (?P<val>\\d+) is extremely low, maybe you mean k"
+        ]
+      },
+      "zh": {
+        "title": "码率单位可能写错了",
+        "detail": "当前值 {val} 被当作 bps，低得离谱，估计是想写 kbps。",
+        "fix": [
+          "写成 -b:v 2000k 或 -b:v 2M"
+        ]
+      }
+    },
+    {
+      "id": "encoder.x265_unknown_option",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "cpu",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "x265 [error]: unknown option"
+        ],
+        "module": [
+          "libx265"
+        ]
+      },
+      "zh": {
+        "title": "x265 编码参数不认识",
+        "detail": "通过 -x265-params 传入的参数名不被当前 libx265 版本支持。",
+        "fix": [
+          "检查参数名拼写（如 crf、preset 用 -crf / -preset 而非 x265-params）",
+          "降低参数复杂度"
+        ]
+      }
+    },
+    {
+      "id": "encoder.svtav1_init_failed",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "cpu",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "svt[error]"
+        ],
+        "module": [
+          "libsvtav1"
+        ]
+      },
+      "zh": {
+        "title": "SVT-AV1 编码器初始化失败",
+        "detail": "参数超出范围（preset、crf、分辨率、并行度）或内存不足。",
+        "fix": [
+          "preset 用 0-13 之间",
+          "降低分辨率或改用更慢的 preset 降低内存"
+        ]
+      }
+    },
+    {
+      "id": "encoder.aom_init_failed",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "cpu",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "failed to initialize encoder: invalid parameter",
+          "libaom"
+        ],
+        "module": [
+          "libaom-av1"
+        ]
+      },
+      "zh": {
+        "title": "libaom AV1 编码器初始化失败",
+        "detail": "参数不合法或 CPU 特性不支持（该编码器对指令集敏感）。",
+        "fix": [
+          "改用 libsvtav1，速度快得多",
+          "减少线程数与参数"
+        ]
+      }
+    },
+    {
+      "id": "encoder.common_init_failed",
+      "stage": "encoder",
+      "severity": "error",
+      "priority": 50,
+      "vendor": "cpu",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "error initializing output stream"
+        ],
+        "any_line": [
+          "conversion failed"
+        ]
+      },
+      "zh": {
+        "title": "输出流初始化失败",
+        "detail": "编码器打不开，原因见上方具体报错。软件编码时最常见的是奇数分辨率、像素格式不被支持、或 profile 选错。",
+        "fix": [
+          "加 scale=trunc(iw/2)*2:trunc(ih/2)*2",
+          "确保 -pix_fmt yuv420p"
+        ]
+      }
+    },
+    {
+      "id": "mux.open_output_failed",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "error opening output file"
+        ],
+        "any_line": [
+          "no such file or directory",
+          "permission denied",
+          "is a directory",
+          "read-only"
+        ]
+      },
+      "zh": {
+        "title": "输出路径写不进去",
+        "detail": "目录不存在、没有写权限、或文件系统是只读的。",
+        "fix": [
+          "先创建输出目录",
+          "检查写权限与磁盘挂载状态"
+        ]
+      }
+    },
+    {
+      "id": "mux.no_space",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "no space left on device"
+        ]
+      },
+      "zh": {
+        "title": "磁盘空间不足",
+        "detail": "输出分区写满了。",
+        "fix": [
+          "清理空间",
+          "降低码率或分辨率以减小输出体积"
+        ]
+      }
+    },
+    {
+      "id": "mux.write_trailer_failed",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "error writing trailer"
+        ]
+      },
+      "zh": {
+        "title": "收尾写入失败，输出文件可能不完整",
+        "detail": "写文件尾部索引导失败，常见于磁盘异常或下游管道提前关闭。",
+        "fix": [
+          "检查磁盘剩余空间与健康状态",
+          "管道输出时确认下游没有提前退出"
+        ]
+      }
+    },
+    {
+      "id": "mux.write_header_failed",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 18,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "could not write header for output file"
+        ]
+      },
+      "zh": {
+        "title": "封装头写入失败，参数与容器不兼容",
+        "detail": "编码器参数（profile/level/像素格式）不被该容器接受。",
+        "fix": [
+          "改用兼容的编码与像素格式",
+          "或换容器（如 .mkv）"
+        ]
+      }
+    },
+    {
+      "id": "mux.non_seekable",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 10,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "muxer does not support non seekable output"
+        ]
+      },
+      "zh": {
+        "title": "这个容器不能直接写管道",
+        "detail": "MP4/MOV 需要回填索引，输出到 stdout 或网络时必须用分片模式。",
+        "fix": [
+          "加 -movflags frag_keyframe+empty_moov"
+        ]
+      }
+    },
+    {
+      "id": "mux.no_stream",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line": [
+          "does not contain any stream"
+        ]
+      },
+      "zh": {
+        "title": "输出里没有任何流",
+        "detail": "-map 与 -vn/-an 把视频和音频全关掉了。",
+        "fix": [
+          "检查 -map 是否存在",
+          "确认没有同时用 -vn 和 -an"
+        ]
+      }
+    },
+    {
+      "id": "mux.broken_pipe",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 22,
+      "vendor": "any",
+      "blame": "internal",
+      "retryable": true,
+      "match": {
+        "line": [
+          "broken pipe"
+        ]
+      },
+      "zh": {
+        "title": "下游提前关闭了管道",
+        "detail": "读取方已退出，ffmpeg 写不进去。",
+        "fix": [
+          "检查调用方是否提前终止读取",
+          "确认播放器/上传端没有崩溃"
+        ]
+      }
+    },
+    {
+      "id": "mux.write_frame_failed",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 45,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "av_interleaved_write_frame"
+        ],
+        "any_line": [
+          "invalid argument",
+          "input/output error"
+        ]
+      },
+      "zh": {
+        "title": "写入封装帧失败",
+        "detail": "时间戳异常、磁盘 IO 错误或输出目标已断开。",
+        "fix": [
+          "检查磁盘与输出目标",
+          "加 -fflags +genpts 修正时间戳"
+        ]
+      }
+    },
+    {
+      "id": "mux.output_empty",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": false,
+      "match": {
+        "line": [
+          "output file is empty, nothing was encoded"
+        ]
+      },
+      "zh": {
+        "title": "输出文件为空，没有编码任何内容",
+        "detail": "ffmpeg 没有写出数据，输入可能为空、时间范围为空或滤镜丢弃了全部帧。",
+        "fix": [
+          "检查输入是否含有效音视频流",
+          "检查 -ss/-t/-frames 是否把范围截成 0"
+        ]
+      }
+    },
+    {
+      "id": "mux.output_path_invalid",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": true,
+      "match": {
+        "line": [
+          "error opening output file"
+        ],
+        "any_line": [
+          "invalid argument"
+        ]
+      },
+      "zh": {
+        "title": "输出路径无效",
+        "detail": "输出路径包含非法字符、目录不存在或不是有效文件路径。",
+        "fix": [
+          "检查输出目录是否存在",
+          "避免 Windows 非法字符 <>:\"/\\|?*",
+          "改用绝对路径"
+        ]
+      }
+    },
+    {
+      "id": "mux.too_many_packets",
+      "stage": "mux",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line": [
+          "too many packets buffered for output stream"
+        ]
+      },
+      "zh": {
+        "title": "封装队列溢出，音视频交错太乱",
+        "detail": "输出流的待写包超过默认队列上限，常见于坏文件或超高码率。",
+        "fix": [
+          "加 -max_muxing_queue_size 1024 后重试",
+          "或先重封装规范音视频交错"
+        ]
+      }
+    },
+    {
+      "id": "net.protocol_not_found",
+      "stage": "network",
+      "severity": "error",
+      "priority": 8,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "line_re": [
+          "protocol not found:? '?(?P<proto>[a-z0-9+]+)'?"
+        ]
+      },
+      "zh": {
+        "title": "协议不存在或拼错了",
+        "detail": "协议 {proto} 不被支持，多为 URL 拼写错误（如 htps、rtspp）或该协议未编译进 ffmpeg。",
+        "fix": [
+          "检查 URL 协议头拼写",
+          "确认构建带 --enable-protocol=http/rtsp"
+        ]
+      }
+    },
+    {
+      "id": "net.http_4xx",
+      "stage": "network",
+      "severity": "error",
+      "priority": 10,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "server returned 4",
+          "http error 4"
+        ]
+      },
+      "zh": {
+        "title": "服务器拒绝访问（4xx）",
+        "detail": "401 需要登录、403 无权限或防盗链、404 地址不存在、429 被限流。链接过期或需要 Referer/Cookie 是最常见原因。",
+        "fix": [
+          "浏览器直接打开链接确认能否访问",
+          "需要鉴权时加 -headers 传 Cookie/Referer",
+          "429 应退避后重试"
+        ]
+      }
+    },
+    {
+      "id": "net.http_429",
+      "stage": "network",
+      "severity": "error",
+      "priority": 9,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "429 too many requests"
+        ]
+      },
+      "zh": {
+        "title": "被服务器限流（429）",
+        "detail": "请求过于频繁，对方要求降低速率。",
+        "fix": [
+          "指数退避后重试",
+          "降低并发请求数"
+        ]
+      }
+    },
+    {
+      "id": "net.http_5xx",
+      "stage": "network",
+      "severity": "error",
+      "priority": 12,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "server returned 5",
+          "http error 5"
+        ]
+      },
+      "zh": {
+        "title": "对方服务器出错（5xx）",
+        "detail": "不是你的问题，源站或中间网关异常。",
+        "fix": [
+          "稍后重试",
+          "换镜像源"
+        ]
+      }
+    },
+    {
+      "id": "net.rtsp_describe_failed",
+      "stage": "network",
+      "severity": "error",
+      "priority": 10,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "method describe failed: (?P<code>\\d{3})"
+        ]
+      },
+      "zh": {
+        "title": "RTSP 握手失败（{code}）",
+        "detail": "流地址不存在、通道号写错，或需要鉴权。",
+        "fix": [
+          "核对摄像头 RTSP 地址与通道号",
+          "把用户名密码写进 URL"
+        ]
+      }
+    },
+    {
+      "id": "net.rtsp_setup_failed",
+      "stage": "network",
+      "severity": "error",
+      "priority": 9,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": true,
+      "match": {
+        "line_re": [
+          "method setup failed: (?P<code>\\d{3})"
+        ]
+      },
+      "zh": {
+        "title": "RTSP 传输出纳失败（{code}）",
+        "detail": "对方不接受当前的传输方式，UDP 经常被拒绝（461）。",
+        "fix": [
+          "加 -rtsp_transport tcp",
+          "必要时再加 -rtsp_flags prefer_tcp"
+        ]
+      }
+    },
+    {
+      "id": "net.connection_refused",
+      "stage": "network",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": true,
+      "match": {
+        "line": [
+          "connection refused"
+        ]
+      },
+      "zh": {
+        "title": "连接被拒绝",
+        "detail": "目标端口没有服务在监听，或防火墙拦截。",
+        "fix": [
+          "检查 IP、端口与服务是否启动",
+          "确认防火墙放行"
+        ]
+      }
+    },
+    {
+      "id": "net.timeout",
+      "stage": "network",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "connection timed out",
+          "operation timed out"
+        ]
+      },
+      "zh": {
+        "title": "连接超时",
+        "detail": "网络不通或对方响应过慢。",
+        "fix": [
+          "检查网络连通性",
+          "调大 -timeout / -rw_timeout"
+        ]
+      }
+    },
+    {
+      "id": "net.reset_by_peer",
+      "stage": "network",
+      "severity": "error",
+      "priority": 15,
+      "vendor": "any",
+      "blame": "server",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "connection reset by peer"
+        ]
+      },
+      "zh": {
+        "title": "连接被对方中断",
+        "detail": "服务端主动断开，直播流场景很常见。",
+        "fix": [
+          "实现自动重连并续接",
+          "检查服务端是否有并发连接限制"
+        ]
+      }
+    },
+    {
+      "id": "net.not_media",
+      "stage": "network",
+      "severity": "error",
+      "priority": 16,
+      "vendor": "any",
+      "blame": "user_input",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "invalid data found when processing input"
+        ],
+        "module": [
+          "https",
+          "http",
+          "tls"
+        ]
+      },
+      "zh": {
+        "title": "链接返回的不是音视频",
+        "detail": "服务器返回了 HTML 页面、登录页或错误页，ffmpeg 自然解析不出流。",
+        "fix": [
+          "浏览器打开该链接查看真实返回内容",
+          "确认链接不是分享页而是直链"
+        ]
+      }
+    },
+    {
+      "id": "sys.oom",
+      "stage": "system",
+      "severity": "error",
+      "priority": 20,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "any_line": [
+          "cannot allocate memory",
+          "out of memory"
+        ]
+      },
+      "zh": {
+        "title": "内存不足",
+        "detail": "进程拿不到足够内存，容器里常见于超了 memory limit。",
+        "fix": [
+          "降低并发与分辨率",
+          "提高可用内存 / 放宽容器限制"
+        ]
+      }
+    },
+    {
+      "id": "sys.killed",
+      "stage": "system",
+      "severity": "error",
+      "priority": 14,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": true,
+      "match": {
+        "line": [
+          "killed"
+        ]
+      },
+      "zh": {
+        "title": "进程被系统杀掉",
+        "detail": "多数是内存超限被 OOM Killer 终止。",
+        "fix": [
+          "查看 dmesg 确认 OOM",
+          "降低内存占用"
+        ]
+      }
+    },
+    {
+      "id": "sys.segfault",
+      "stage": "system",
+      "severity": "error",
+      "priority": 6,
+      "vendor": "any",
+      "blame": "toolchain",
+      "retryable": false,
+      "match": {
+        "any_line": [
+          "segmentation fault",
+          "corrupted double-linked list",
+          "double free"
+        ]
+      },
+      "zh": {
+        "title": "ffmpeg 自身崩溃了",
+        "detail": "这是程序缺陷，不是参数问题，多与特定编码器组合或构建质量有关。",
+        "fix": [
+          "换用官方静态构建重试",
+          "记录完整命令与版本上报"
+        ]
+      }
+    },
+    {
+      "id": "sys.pulse_failed",
+      "stage": "system",
+      "severity": "error",
+      "priority": 18,
+      "vendor": "any",
+      "blame": "environment",
+      "retryable": false,
+      "match": {
+        "line": [
+          "pa_context_connect() failed"
+        ]
+      },
+      "zh": {
+        "title": "连不上 PulseAudio 音频服务",
+        "detail": "无桌面会话或容器里没有音频服务 socket。",
+        "fix": [
+          "改用 -f alsa 直接访问声卡",
+          "容器映射 /run/user/*/pulse"
+        ]
+      }
+    },
+    {
+      "id": "sys.path_too_long",
+      "stage": "system",
+      "severity": "error",
+      "priority": 25,
+      "vendor": "any",
+      "blame": "file_problem",
+      "retryable": true,
+      "match": {
+        "line": [
+          "file name too long",
+          "filename or extension is too long",
+          "path too long"
+        ]
+      },
+      "zh": {
+        "title": "文件路径太长",
+        "detail": "路径超过系统限制（Windows 默认 260 字符），无法创建或读取文件。",
+        "fix": [
+          "缩短输出目录或文件名",
+          "Windows 启用长路径支持或改用短路径"
+        ]
+      }
+    },
+    {
+      "id": "fatal.conversion_failed",
+      "stage": "fallback",
+      "severity": "fatal",
+      "priority": 950,
+      "vendor": "any",
+      "blame": "internal",
+      "retryable": false,
+      "match": {
+        "line": [
+          "conversion failed!"
+        ]
+      },
+      "zh": {
+        "title": "转换失败",
+        "detail": "这是 ffmpeg 的兜底提示，真正的失败原因在上面几行。",
+        "fix": [
+          "向上查找第一条具体错误"
+        ]
+      }
+    }
+  ],
+  "vendor_hints": {
+    "nvidia": {
+      "check_cmd": "nvidia-smi && ffmpeg -hide_banner -hwaccels && ffmpeg -hide_banner -encoders | grep nvenc",
+      "common_causes": [
+        "驱动未装或版本过旧",
+        "容器未透传 GPU",
+        "消费级卡并发会话限制",
+        "老卡不支持 10bit / AV1 编码"
+      ],
+      "note": "NVENC 失败时不要逐条翻译，直接引导到「换 libx264」通常用户更快解决问题。"
+    },
+    "intel": {
+      "check_cmd": "vainfo | grep -i mfx; ls /dev/dri",
+      "common_causes": [
+        "缺 intel-media-driver / libvpl",
+        "核显被禁用",
+        "远程桌面下 D3D11 不可用"
+      ],
+      "note": "QSV 的 -3 需要结合编码格式判断，不要一律说是驱动问题。"
+    },
+    "amd": {
+      "check_cmd": "vainfo; ls /dev/dri; (Windows) 查看 amfrt64.dll",
+      "common_causes": [
+        "Linux 用 vaapi 而非 amf",
+        "缺 Mesa VA 驱动",
+        "render 节点权限不足"
+      ],
+      "note": "AMF 仅 Windows。Linux 上收到 AMF 相关报错应直接提示改用 vaapi。"
+    },
+    "cpu": {
+      "check_cmd": "ffmpeg -hide_banner -encoders | grep -E 'libx264|libx265|libsvtav1'",
+      "common_causes": [
+        "系统源构建缺 nonfree/GPL 组件",
+        "奇数分辨率",
+        "像素格式或 profile 不支持"
+      ],
+      "note": "CPU 路径的失败几乎都能用统一修正：scale 偶数化 + yuv420p + main profile。"
+    }
+  },
+  "fallback_ladder": [
+    {
+      "from": [
+        "h264_nvenc",
+        "h264_qsv",
+        "h264_amf",
+        "h264_vaapi"
+      ],
+      "to": "libx264",
+      "args": [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p"
+      ]
+    },
+    {
+      "from": [
+        "hevc_nvenc",
+        "hevc_qsv",
+        "hevc_amf",
+        "hevc_vaapi"
+      ],
+      "to": "libx265",
+      "args": [
+        "-c:v",
+        "libx265",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "24",
+        "-pix_fmt",
+        "yuv420p",
+        "-tag:v",
+        "hvc1"
+      ]
+    },
+    {
+      "from": [
+        "av1_nvenc",
+        "av1_qsv",
+        "av1_amf",
+        "av1_vaapi"
+      ],
+      "to": "libsvtav1",
+      "args": [
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "8",
+        "-crf",
+        "30",
+        "-pix_fmt",
+        "yuv420p"
+      ]
+    },
+    {
+      "from": [
+        "h264_cuvid",
+        "hevc_cuvid",
+        "vp9_cuvid",
+        "av1_cuvid",
+        "cuda",
+        "nvdec",
+        "qsv",
+        "vaapi",
+        "d3d11va"
+      ],
+      "to": null,
+      "drop_args": [
+        "-hwaccel",
+        "-hwaccel_device",
+        "-hwaccel_output_format",
+        "-c:v"
+      ],
+      "note": "解码回退：去掉硬件解码参数即回到 CPU 软解，不改编码器。"
+    }
+  ],
+  "capability_probe": {
+    "list_hwaccels": "ffmpeg -hide_banner -hwaccels",
+    "list_encoders": "ffmpeg -hide_banner -encoders",
+    "list_decoders": "ffmpeg -hide_banner -decoders",
+    "linux_devices": "ls -l /dev/dri 2>/dev/null; vainfo 2>/dev/null | head -40",
+    "nvidia": "nvidia-smi --query-gpu=name,driver_version --format=csv 2>/dev/null",
+    "windows": "ffmpeg -hide_banner -init_hw_device d3d11va -f lavfi -i nullsrc=d=0.1 -f null -",
+    "probe_encoder": "ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:d=0.2 -c:v {encoder} -f null -"
+  }
+}

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="FfMeowpeg.App.Views.OtherPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:FfMeowpeg.App.Controls"
+    xmlns:other="using:FfMeowpeg.App.Controls.Other"
+    NavigationCacheMode="Required">
+
+    <Grid RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <InfoBar
+            Grid.Row="0"
+            Margin="24,16,24,0"
+            IsClosable="True"
+            IsOpen="{Binding IsErrorOpen, Mode=TwoWay}"
+            Message="{Binding ErrorMessage, Mode=OneWay}"
+            Severity="{Binding ErrorSeverity, Mode=OneWay}"
+            Title="{Binding ErrorTitle, Mode=OneWay}" />
+
+        <ScrollViewer
+            x:Name="PageScroll"
+            Grid.Row="1"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto">
+            <controls:MediaWorkspace
+                MinHeight="520"
+                Height="{Binding ViewportHeight, ElementName=PageScroll}">
+                <controls:MediaWorkspace.ParameterContent>
+                    <other:OtherParametersPanel />
+                </controls:MediaWorkspace.ParameterContent>
+            </controls:MediaWorkspace>
+        </ScrollViewer>
+    </Grid>
+</Page>

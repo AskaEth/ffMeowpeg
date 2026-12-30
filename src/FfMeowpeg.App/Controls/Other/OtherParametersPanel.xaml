@@ -1,0 +1,293 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="FfMeowpeg.App.Controls.Other.OtherParametersPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:FfMeowpeg.App.Controls">
+
+    <StackPanel Spacing="12">
+        <TextBlock Text="参数" Style="{ThemeResource SubtitleTextBlockStyle}" />
+
+        <controls:ResponsiveColumnsPanel>
+            <StackPanel Spacing="12">
+                <ComboBox
+                    Header="操作类型"
+                    DisplayMemberPath="Label"
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{Binding OperationOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedOperation, Mode=TwoWay}" />
+                <TextBlock
+                    Text="{Binding SelectedOperation.Description, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Content="选择文件" Click="OnPickFiles" />
+                    <Button Content="选择文件夹" Click="OnPickFolder" />
+                </StackPanel>
+                <TextBlock
+                    Text="{Binding CurrentFileFilterText, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel Spacing="8" Visibility="{Binding SubtitlePanelVisibility, Mode=OneWay}">
+                <TextBlock Text="字幕" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <ComboBox
+                    Header="目标格式"
+                    DisplayMemberPath="Label"
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{Binding SubtitleFormatOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedSubtitleFormat, Mode=TwoWay}" />
+                <NumberBox
+                    Header="时间轴平移 (秒，仅正值)"
+                    Minimum="0"
+                    SmallChange="0.5"
+                    Value="{Binding SubtitleOffsetSeconds, Mode=TwoWay}" />
+                <TextBlock
+                    Text="先缩放再平移：t × 缩放 + 平移。负值会让 ASS 写出非法时间戳，已禁用；需要向前对齐请用下方的截取。"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <NumberBox
+                    Header="时间轴缩放 (1 = 不变，2 = 时长翻倍)"
+                    Maximum="100"
+                    Minimum="0.01"
+                    SmallChange="0.01"
+                    Value="{Binding SubtitleScale, Mode=TwoWay}" />
+                <ToggleSwitch
+                    Header="截取时间段（拆分）"
+                    IsOn="{Binding EnableSubtitleTrim, Mode=TwoWay}" />
+                <StackPanel Spacing="8" Visibility="{Binding TrimOptionsVisibility, Mode=OneWay}">
+                    <NumberBox
+                        Header="开始 (秒)"
+                        Minimum="0"
+                        SmallChange="1"
+                        Value="{Binding SubtitleTrimStartSeconds, Mode=TwoWay}" />
+                    <NumberBox
+                        Header="结束 (秒，0 = 到结尾)"
+                        Minimum="0"
+                        SmallChange="1"
+                        Value="{Binding SubtitleTrimEndSeconds, Mode=TwoWay}" />
+                    <TextBlock
+                        Text="窗口按平移/缩放后的输入时间轴计算；窗口外的字幕会被丢弃，保留部分归零。"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+                <ToggleSwitch
+                    Header="合并列表中的字幕为多轨 MKV"
+                    IsOn="{Binding EnableSubtitleMerge, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8" Visibility="{Binding RemuxPanelVisibility, Mode=OneWay}">
+                <TextBlock Text="混流" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <ComboBox
+                    Header="输出容器"
+                    DisplayMemberPath="Label"
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{Binding RemuxContainerOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedRemuxContainer, Mode=TwoWay}" />
+                <TextBlock Text="轨道" Style="{ThemeResource BodyTextBlockStyle}" />
+                <ToggleSwitch
+                    Header="逐轨选择（按首个文件）"
+                    IsEnabled="{Binding CanUseExplicitTracks, Mode=OneWay}"
+                    IsOn="{Binding UseExplicitTrackSelection, Mode=TwoWay}" />
+                <TextBlock
+                    Text="{Binding RemuxTrackSummary, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <StackPanel Spacing="8" Visibility="{Binding RemuxTrackListVisibility, Mode=OneWay}">
+                    <ItemsControl ItemsSource="{Binding RemuxTracks, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox
+                                    Content="{Binding DisplayLabel}"
+                                    IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+                <StackPanel Spacing="8" Visibility="{Binding RemuxTypeSelectionVisibility, Mode=OneWay}">
+                    <CheckBox Content="视频" IsChecked="{Binding KeepVideo, Mode=TwoWay}" />
+                    <CheckBox Content="音频" IsChecked="{Binding KeepAudio, Mode=TwoWay}" />
+                    <CheckBox Content="字幕" IsChecked="{Binding KeepSubtitles, Mode=TwoWay}" />
+                </StackPanel>
+                <TextBlock
+                    Text="MP4/MOV 无法封装文本字幕，选这两类容器时会自动取消字幕；WebM 只能复制 VP8/VP9/AV1 + Vorbis/Opus。"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <ToggleSwitch Header="保留元数据" IsOn="{Binding PreserveMetadata, Mode=TwoWay}" />
+                <ToggleSwitch Header="保留章节" IsOn="{Binding PreserveChapters, Mode=TwoWay}" />
+                <ToggleSwitch
+                    Header="faststart（仅 MP4 / MOV）"
+                    IsEnabled="{Binding CanUseFastStart, Mode=OneWay}"
+                    IsOn="{Binding FastStart, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8" Visibility="{Binding SequencePanelVisibility, Mode=OneWay}">
+                <TextBlock Text="图像序列" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <TextBox
+                    Header="序列模式"
+                    PlaceholderText="例如 D:\Frames\shot_%04d.png"
+                    Text="{Binding SequencePattern, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock
+                    Text="添加带编号的首帧后会自动生成模式；模式必须包含 %04d 之类的占位符。"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <NumberBox
+                    Header="帧率"
+                    Maximum="240"
+                    Minimum="1"
+                    SmallChange="1"
+                    Value="{Binding SequenceFrameRate, Mode=TwoWay}" />
+                <NumberBox
+                    Header="起始帧号"
+                    Minimum="0"
+                    SmallChange="1"
+                    Value="{Binding SequenceStartNumber, Mode=TwoWay}" />
+                <TextBlock
+                    Text="起始帧号由首个文件的编号自动推导（shot_0042 → 42）；手动修改模式时请同步修改。"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <ComboBox
+                    Header="编码器"
+                    DisplayMemberPath="Label"
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{Binding SequenceCodecOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedSequenceCodec, Mode=TwoWay}" />
+                <NumberBox
+                    Header="CRF"
+                    Maximum="63"
+                    Minimum="0"
+                    SmallChange="1"
+                    Value="{Binding SequenceCrf, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8" Visibility="{Binding RepairPanelVisibility, Mode=OneWay}">
+                <TextBlock Text="损坏修复" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <ComboBox
+                    Header="修复方式"
+                    DisplayMemberPath="Label"
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{Binding RepairModeOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedRepairMode, Mode=TwoWay}" />
+                <ToggleSwitch Header="重建时间戳 (-fflags +genpts)" IsOn="{Binding RebuildTimestamps, Mode=TwoWay}" />
+                <ToggleSwitch Header="丢弃损坏包 (discardcorrupt)" IsOn="{Binding DiscardCorrupt, Mode=TwoWay}" />
+                <NumberBox
+                    Header="重编码 CRF"
+                    Maximum="63"
+                    Minimum="0"
+                    SmallChange="1"
+                    Value="{Binding RepairCrf, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8" Visibility="{Binding MetadataPanelVisibility, Mode=OneWay}">
+                <TextBlock Text="元数据" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <TextBox Header="标题" Text="{Binding MetadataTitle, Mode=TwoWay}" />
+                <TextBox Header="作者" Text="{Binding MetadataArtist, Mode=TwoWay}" />
+                <TextBox Header="专辑" Text="{Binding MetadataAlbum, Mode=TwoWay}" />
+                <TextBox Header="备注" Text="{Binding MetadataComment, Mode=TwoWay}" />
+                <TextBox
+                    AcceptsReturn="True"
+                    Header="额外字段"
+                    MinHeight="72"
+                    PlaceholderText="每行 key=value，例如 comment=修复版"
+                    Text="{Binding MetadataExtra, Mode=TwoWay}"
+                    TextWrapping="Wrap" />
+                <ToggleSwitch Header="清空原有元数据" IsOn="{Binding ClearExistingMetadata, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+                <TextBlock Text="输出" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <ToggleSwitch
+                    AutomationProperties.Name="使用全局路径"
+                    Header="使用全局路径"
+                    IsOn="{Binding UseGlobalOutputPath, Mode=TwoWay}" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox
+                        AutomationProperties.Name="输出目录"
+                        Header="输出目录"
+                        IsEnabled="{Binding IsLocalOutputPathEnabled, Mode=OneWay}"
+                        PlaceholderText="留空表示与源文件同目录"
+                        Text="{Binding OutputDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <Button
+                        Grid.Column="1"
+                        VerticalAlignment="Bottom"
+                        Click="OnBrowseOutputDirectory"
+                        Content="浏览"
+                        IsEnabled="{Binding IsLocalOutputPathEnabled, Mode=OneWay}" />
+                </Grid>
+                <TextBlock
+                    Text="{Binding GlobalOutputPathHint, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <ToggleSwitch
+                    Header="保留子文件夹结构"
+                    IsEnabled="{Binding CanMirrorOutput, Mode=OneWay}"
+                    IsOn="{Binding PreserveSubdirectories, Mode=TwoWay}" />
+                <TextBlock
+                    Text="{Binding MirrorHint, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <ItemsControl ItemsSource="{Binding OutputPreviews, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel
+                                Margin="0,2"
+                                Spacing="2"
+                                ToolTipService.ToolTip="{Binding SourcePath}">
+                                <TextBlock
+                                    Text="{Binding RelativeDisplay}"
+                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Text="{Binding OutputPath}"
+                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ProgressRing
+                        Height="16"
+                        IsActive="{Binding IsBusy, Mode=OneWay}"
+                        Width="16"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        Text="命令预览"
+                        Style="{ThemeResource BodyStrongTextBlockStyle}"
+                        VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBox
+                    AcceptsReturn="True"
+                    IsReadOnly="True"
+                    MinHeight="96"
+                    Text="{Binding CommandPreview, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+                <Button
+                    Command="{Binding EnqueueCommand, Mode=OneWay}"
+                    Content="开始入队"
+                    HorizontalAlignment="Stretch"
+                    Style="{ThemeResource AccentButtonStyle}" />
+            </StackPanel>
+        </controls:ResponsiveColumnsPanel>
+    </StackPanel>
+</UserControl>

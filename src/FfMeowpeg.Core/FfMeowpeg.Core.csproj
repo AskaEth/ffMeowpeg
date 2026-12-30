@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>FfMeowpeg.Core</RootNamespace>
+    <AssemblyName>FfMeowpeg.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Diagnostics/*.json" />
+  </ItemGroup>
+</Project>

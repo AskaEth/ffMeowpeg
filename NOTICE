@@ -1,0 +1,21 @@
+ffMeowpeg
+Copyright (c) 2026 YeiJ
+
+This product includes software developed by YeiJ.
+
+The ffMeowpeg source code is licensed under the Apache License, Version 2.0
+(see LICENSE). The following material is expressly excluded from that license,
+as permitted by section 4(d) of the Apache License, Version 2.0:
+
+  Brand artwork
+    src/FfMeowpeg.App/Assets/Branding/
+    (app.svg, app-*.png, app.ico and every image derived from them)
+    Copyright (c) 2026 YeiJ. All Rights Reserved.
+    Proprietary; not covered by the Apache License 2.0, and not reusable on its
+    own. See src/FfMeowpeg.App/Assets/Branding/LICENSE.txt.
+
+Bundled FFmpeg:
+
+  ffmpeg.exe and ffprobe.exe are redistributed under the GNU General Public
+  License v3 and are separate works, not part of ffMeowpeg. Their license text
+  ships as ffmpeg-LICENSE.txt and ffmpeg-README.txt in the release package.

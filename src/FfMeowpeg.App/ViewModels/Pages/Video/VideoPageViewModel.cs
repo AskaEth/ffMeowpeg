@@ -1,0 +1,1505 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using FfMeowpeg.App.Services;
+using FfMeowpeg.Core.Contracts;
+using FfMeowpeg.Core.Diagnostics;
+using FfMeowpeg.Core.Encoders;
+using FfMeowpeg.Core.Media;
+using FfMeowpeg.Core.Video;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace FfMeowpeg.App.ViewModels.Pages.Video;
+
+public sealed record SelectOption<T>(T Value, string Label);
+
+public sealed partial class VideoPageViewModel : MediaPageViewModelBase
+{
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
+
+    private readonly IJobQueue queue;
+    private readonly IProgressAggregator aggregator;
+    private readonly IOutputPlanner outputPlanner;
+    private readonly IProcessRunner processRunner;
+    private readonly MediaToolchain toolchain;
+    private readonly DispatcherQueue dispatcher;
+    private readonly SemaphoreSlim probeGate = new(4);
+    private readonly HashSet<string> knownPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> reservedOutputs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Guid, string> reservedByJob = [];
+    private readonly Dictionary<VideoFileItem, CancellationTokenSource> probeCancellations = [];
+
+    private IReadOnlyList<SelectOption<VideoEncoder>> encoderOptions;
+    private Dictionary<VideoEncoder, HardwareEncoderProbeResult> encoderCapabilities = [];
+    private IReadOnlyDictionary<VideoEncoder, EncoderCapability> encoderSelectionCapabilities =
+        new Dictionary<VideoEncoder, EncoderCapability>();
+    private MirrorPlan mirrorPlan = new(null, false, MirrorDisabledReason.NoFiles, false, null);
+    private bool preserveStructureTouched;
+    private bool updatingStructure;
+    private bool batchUpdating;
+    private bool hardwareProbeCompleted;
+    private bool hardwareProbeFailed;
+    private int pendingProbes;
+    private string? outputDirectoryWarning;
+    private bool outputUsesSourceDirectory;
+    private bool hardwareCapabilityNoticeShown;
+    private string? hardwareCapabilityNoticeSignature;
+
+    public VideoPageViewModel(
+        IJobQueue queue,
+        IProgressAggregator aggregator,
+        IOutputPlanner outputPlanner,
+        IProcessRunner processRunner,
+        MediaToolchain toolchain,
+        ISettingsService settingsService,
+        DispatcherQueue dispatcher)
+        : base(
+            settingsService,
+            "视频",
+            "压缩、转码、裁剪与滤镜；4K 相机素材默认走 10bit HEVC。",
+            "\uE714",
+            "尚未导入视频",
+            "把视频文件拖到窗口，或从本地选择文件。",
+            "选择视频")
+    {
+        this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
+        this.aggregator = aggregator ?? throw new ArgumentNullException(nameof(aggregator));
+        this.outputPlanner = outputPlanner ?? throw new ArgumentNullException(nameof(outputPlanner));
+        this.processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+        this.toolchain = toolchain ?? throw new ArgumentNullException(nameof(toolchain));
+        this.dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+
+        encoderOptions = BuildEncoderOptions();
+        ContainerOptions = VideoContainers.All
+            .Select(container => new SelectOption<VideoContainer>(container, VideoContainers.DisplayName(container)))
+            .ToArray();
+        BrandOptions = VideoBrandPresets.All
+            .Select(preset => new SelectOption<VideoBrand>(preset.Brand, preset.DisplayName))
+            .ToArray();
+        SpeedOptions =
+        [
+            new(VideoSpeed.Fast, "快速"),
+            new(VideoSpeed.Balanced, "均衡"),
+            new(VideoSpeed.Quality, "高质量（更慢）"),
+        ];
+        BitDepthOptions =
+        [
+            new(VideoBitDepthMode.Auto, "自动（跟随源）"),
+            new(VideoBitDepthMode.Eight, "8bit"),
+            new(VideoBitDepthMode.Ten, "10bit"),
+        ];
+        AudioOptions =
+        [
+            new(VideoAudioMode.Copy, "复制原始音轨"),
+            new(VideoAudioMode.Aac192, "AAC 192k"),
+            new(VideoAudioMode.Aac320, "AAC 320k"),
+            new(VideoAudioMode.Opus192, "Opus 192k（WebM）"),
+            new(VideoAudioMode.Remove, "移除音轨"),
+        ];
+        DenoiseOptions =
+        [
+            new(VideoDenoise.Off, "关闭"),
+            new(VideoDenoise.Light, "轻度"),
+            new(VideoDenoise.Medium, "中度"),
+            new(VideoDenoise.Strong, "强力"),
+        ];
+        SharpenOptions =
+        [
+            new(VideoSharpen.Off, "关闭"),
+            new(VideoSharpen.Light, "轻度"),
+            new(VideoSharpen.Medium, "中度"),
+            new(VideoSharpen.Strong, "强力"),
+        ];
+        RotationOptions =
+        [
+            new(VideoRotation.None, "不旋转"),
+            new(VideoRotation.Clockwise90, "顺时针 90°"),
+            new(VideoRotation.CounterClockwise90, "逆时针 90°"),
+            new(VideoRotation.Rotate180, "旋转 180°"),
+            new(VideoRotation.FlipHorizontal, "水平翻转"),
+            new(VideoRotation.FlipVertical, "垂直翻转"),
+        ];
+        HdrOptions =
+        [
+            new(VideoHdrMode.Auto, "自动识别 HDR"),
+            new(VideoHdrMode.Preserve, "强制保留 HDR"),
+            new(VideoHdrMode.TonemapToSdr, "HDR → SDR（tonemap）"),
+        ];
+
+        Items.CollectionChanged += OnFilesChanged;
+        aggregator.JobProgressChanged += OnJobProgressChanged;
+
+        SelectedBrand = BrandOptions[0];
+        RefreshMirror();
+        _ = ProbeHardwareEncodersAsync();
+    }
+
+    public ObservableCollection<VideoFileItem> Items { get; } = [];
+
+    /// <summary>
+    /// Encoder choices: “自动（推荐）” first, then the static table. Starts with the full table so a slow
+    /// probe never delays the page, then narrows to the encoders this machine really runs once the trial
+    /// encodes finish. CPU encoders are never hidden.
+    /// </summary>
+    public IReadOnlyList<SelectOption<VideoEncoder>> EncoderOptions => encoderOptions;
+
+    /// <summary>
+    /// One-line explanation of what “自动” currently resolves to, or a probing note while verdicts are
+    /// still on their way. Empty for a manual choice, whose label already says everything.
+    /// </summary>
+    public string AutoEncoderHint
+    {
+        get
+        {
+            if (SelectedEncoder?.Value != VideoEncoder.Auto)
+            {
+                return string.Empty;
+            }
+
+            if (!hardwareProbeCompleted)
+            {
+                // The policy itself already falls back to libx265 while verdicts are missing, so the hint
+                // must say the same thing the preview and the queue will do.
+                return "正在检测硬件编码器；探测完成前暂用 HEVC · libx265（CPU），完成后会自动切换到可用硬件。";
+            }
+
+            if (hardwareProbeFailed)
+            {
+                return "硬件编码器探测失败，暂时使用 HEVC · libx265（CPU）；可手动选择其他编码器。";
+            }
+
+            var selection = CurrentAutoSelection();
+            return $"已自动选择：{VideoEncoders.Get(selection.Encoder).DisplayName} — {selection.Reason}";
+        }
+    }
+
+    public Visibility AutoEncoderHintVisibility =>
+        SelectedEncoder?.Value == VideoEncoder.Auto ? Visibility.Visible : Visibility.Collapsed;
+
+    public IReadOnlyList<SelectOption<VideoContainer>> ContainerOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoBrand>> BrandOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoSpeed>> SpeedOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoBitDepthMode>> BitDepthOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoAudioMode>> AudioOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoDenoise>> DenoiseOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoSharpen>> SharpenOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoRotation>> RotationOptions { get; }
+
+    public IReadOnlyList<SelectOption<VideoHdrMode>> HdrOptions { get; }
+
+    public bool HasItems => Items.Count > 0;
+
+    /// <summary>Start stays disabled until every row has a probe result; Auto bit depth / HDR needs it.</summary>
+    public bool CanStartBatch => HasItems && pendingProbes == 0;
+
+    public string FileCountLabel => pendingProbes > 0
+        ? $"{Items.Count} 个文件 · {pendingProbes} 个探测中"
+        : $"{Items.Count} 个文件";
+
+    public string DropZoneHeadline => HasItems ? "继续添加文件" : EmptyTitle;
+
+    public string DropZoneDescription => HasItems ? "拖放更多文件到这里，或从本地选择。" : EmptyHint;
+
+    public Visibility EmptyListVisibility => HasItems ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility DropOverlay => IsDropActive ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility CropFieldsVisibility => CropEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SelectedFileVisibility => SelectedFile is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility NoSelectionVisibility => SelectedFile is null ? Visibility.Visible : Visibility.Collapsed;
+
+    public string MirrorHint => outputDirectoryWarning
+        ?? (outputUsesSourceDirectory
+            ? "使用源文件目录：每个文件输出到各自所在文件夹。"
+            : mirrorPlan.Reason switch
+            {
+                MirrorDisabledReason.None when mirrorPlan.CanMirror => $"保留子文件夹结构：输出目录下按 {mirrorPlan.MirrorRoot} 的相对路径归档。",
+                MirrorDisabledReason.NoFiles => "导入文件后自动计算镜像根目录。",
+                MirrorDisabledReason.SourcesAreFlat => "文件都在同一目录，无需保留子文件夹结构。",
+                MirrorDisabledReason.DisabledByUser => "已关闭：所有输出平铺在输出目录。",
+                _ => mirrorPlan.Message ?? string.Empty,
+            });
+
+    public bool MirrorToggleEnabled =>
+        mirrorPlan.HasNestedSources
+        && mirrorPlan.MirrorRoot is not null
+        && mirrorPlan.Reason != MirrorDisabledReason.OutputInsideSourceTree;
+
+    /// <summary>AV1 accepts CRF/CQ up to 63; the H.264/HEVC families stop at 51.</summary>
+    public double MaxQuality => SelectedEncoder?.Value is VideoEncoder.NvencAv1
+        or VideoEncoder.AmfAv1
+        or VideoEncoder.QsvAv1
+        or VideoEncoder.SvtAv1
+        or VideoEncoder.Vp9
+        ? 63
+        : 51;
+
+    public string SelectedBrandDescription => SelectedBrand is { } option
+        ? VideoBrandPresets.Get(option.Value).Description
+        : string.Empty;
+
+    [ObservableProperty]
+    private string outputNameTemplate = "{name}_ffmeowpeg";
+
+    [ObservableProperty]
+    private bool preserveFolderStructure = true;
+
+    [ObservableProperty]
+    private SelectOption<VideoBrand>? selectedBrand;
+
+    [ObservableProperty]
+    private SelectOption<VideoEncoder>? selectedEncoder;
+
+    [ObservableProperty]
+    private SelectOption<VideoSpeed>? selectedSpeed;
+
+    [ObservableProperty]
+    private SelectOption<VideoContainer>? selectedContainer;
+
+    [ObservableProperty]
+    private SelectOption<VideoBitDepthMode>? selectedBitDepth;
+
+    [ObservableProperty]
+    private SelectOption<VideoAudioMode>? selectedAudio;
+
+    [ObservableProperty]
+    private SelectOption<VideoDenoise>? selectedDenoise;
+
+    [ObservableProperty]
+    private SelectOption<VideoSharpen>? selectedSharpen;
+
+    [ObservableProperty]
+    private double quality = 24;
+
+    [ObservableProperty]
+    private double scaleWidth = double.NaN;
+
+    [ObservableProperty]
+    private double scaleHeight = double.NaN;
+
+    [ObservableProperty]
+    private bool cropEnabled;
+
+    [ObservableProperty]
+    private double cropWidth = double.NaN;
+
+    [ObservableProperty]
+    private double cropHeight = double.NaN;
+
+    [ObservableProperty]
+    private double cropX;
+
+    [ObservableProperty]
+    private double cropY;
+
+    [ObservableProperty]
+    private double frameRate = double.NaN;
+
+    [ObservableProperty]
+    private SelectOption<VideoRotation>? selectedRotation;
+
+    [ObservableProperty]
+    private bool deinterlace;
+
+    [ObservableProperty]
+    private SelectOption<VideoHdrMode>? selectedHdr;
+
+    [ObservableProperty]
+    private double gop = double.NaN;
+
+    [ObservableProperty]
+    private double bFrames = double.NaN;
+
+    [ObservableProperty]
+    private double referenceFrames = double.NaN;
+
+    [ObservableProperty]
+    private double lookaheadFrames = double.NaN;
+
+    [ObservableProperty]
+    private double maxBitrateKbps = double.NaN;
+
+    [ObservableProperty]
+    private double bufferSizeKbps = double.NaN;
+
+    [ObservableProperty]
+    private string profileOverride = string.Empty;
+
+    [ObservableProperty]
+    private string levelOverride = string.Empty;
+
+    [ObservableProperty]
+    private string pixelFormatOverride = string.Empty;
+
+    [ObservableProperty]
+    private string encoderPrivateParameters = string.Empty;
+
+    [ObservableProperty]
+    private string extraVideoFilters = string.Empty;
+
+    [ObservableProperty]
+    private string extraArguments = string.Empty;
+
+    [ObservableProperty]
+    private VideoFileItem? selectedFile;
+
+    [ObservableProperty]
+    private string commandPreview = string.Empty;
+
+    [ObservableProperty]
+    private bool isInfoBarOpen;
+
+    [ObservableProperty]
+    private string infoBarTitle = string.Empty;
+
+    [ObservableProperty]
+    private string infoBarMessage = string.Empty;
+
+    [ObservableProperty]
+    private InfoBarSeverity severity = InfoBarSeverity.Informational;
+
+    public int AddVideos(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+
+        var added = 0;
+        batchUpdating = true;
+        try
+        {
+            foreach (var path in paths)
+            {
+                if (string.IsNullOrWhiteSpace(path) || !knownPaths.Add(path))
+                {
+                    continue;
+                }
+
+                var item = new VideoFileItem(path) { StatusText = "探测中…", IsProbing = true };
+                Items.Add(item);
+                pendingProbes++;
+                var cancellation = new CancellationTokenSource();
+                probeCancellations[item] = cancellation;
+                _ = ProbeFileAsync(item, cancellation.Token);
+                added++;
+            }
+        }
+        finally
+        {
+            batchUpdating = false;
+        }
+
+        if (added > 0)
+        {
+            RefreshMirror();
+            UpdateStartState();
+            StatusMessage = $"已添加 {added} 个文件，正在读取媒体信息…";
+        }
+
+        return added;
+    }
+
+
+    public void SetOutputDirectory(string path) => OutputDirectory = path;
+
+    public void ReportInfo(string message) => StatusMessage = message;
+
+    public void ShowError(string message) => ShowInfoBar("提示", message, InfoBarSeverity.Error);
+
+    public void CloseInfoBar() => IsInfoBarOpen = false;
+
+    [RelayCommand(CanExecute = nameof(CanStartBatch))]
+    private void StartBatch()
+    {
+        CloseInfoBar();
+
+        if (pendingProbes > 0)
+        {
+            ShowInfoBar("仍在读取媒体信息", "请等待所有文件的探测完成后再开始。", InfoBarSeverity.Informational);
+            return;
+        }
+
+        VideoSettings settings;
+        try
+        {
+            settings = CreateSettings();
+        }
+        catch (VideoConfigurationException exception)
+        {
+            ShowInfoBar("参数无效", exception.Message, InfoBarSeverity.Error);
+            return;
+        }
+
+        if (DescribeTenBitProblem(settings) is { } tenBitProblem)
+        {
+            ShowInfoBar("位深不可用", tenBitProblem, InfoBarSeverity.Error);
+            return;
+        }
+
+        var failed = 0;
+        string? firstError = null;
+        var ready = new List<VideoFileItem>();
+
+        foreach (var file in Items.ToList())
+        {
+            if (IsJobActive(file.JobId))
+            {
+                continue;
+            }
+
+            if (file.ProbeFailed)
+            {
+                failed++;
+                firstError ??= ProbeFailureText.DescribeFile(file.FileName, file.ProbeSummary);
+                file.StatusText = "探测失败";
+                continue;
+            }
+
+            if (file.Probe is null)
+            {
+                failed++;
+                firstError ??= $"{file.FileName}：媒体信息尚未就绪。";
+                continue;
+            }
+
+            ready.Add(file);
+        }
+
+        var extension = VideoContainers.Extension(settings.Container);
+        var template = string.IsNullOrWhiteSpace(OutputNameTemplate) ? "{name}_ffmeowpeg" : OutputNameTemplate.Trim();
+
+        IReadOnlyList<OutputPlan> plans;
+        try
+        {
+            var requests = new List<OutputPlanRequest>(ready.Count);
+            string? outputWarning = null;
+            foreach (var file in ready)
+            {
+                var resolution = ResolveOutputDirectory(file.FullPath);
+                outputWarning ??= resolution.Warning;
+                requests.Add(new OutputPlanRequest(
+                    file.FullPath,
+                    OutputMirror.BuildOutputDirectory(file.FullPath, resolution.Directory, mirrorPlan),
+                    template,
+                    extension));
+            }
+
+            if (outputWarning is not null)
+            {
+                ShowInfoBar("输出目录已回退", outputWarning, InfoBarSeverity.Warning);
+            }
+
+            plans = VideoOutputPaths.PlanUnique(outputPlanner, requests, reservedOutputs);
+        }
+        catch (Exception exception)
+        {
+            // Invalid templates (FormatException), bad directories (ArgumentException) and planner
+            // failures all surface here; an uncaught exception would terminate the app.
+            ShowInfoBar("无法规划输出路径", exception.Message, InfoBarSeverity.Error);
+            return;
+        }
+
+        var submitted = 0;
+        for (var index = 0; index < ready.Count; index++)
+        {
+            var file = ready[index];
+
+            try
+            {
+                var definition = VideoJobBuilder.BuildDefinition(
+                    file.FullPath,
+                    plans[index].OutputPath,
+                    settings,
+                    file.Probe);
+                var jobId = queue.Enqueue(definition);
+                file.JobId = jobId;
+                file.Percent = 0;
+                file.StatusText = "已排队";
+                file.IsRunning = true;
+
+                // Hold the planned path for the lifetime of the job so a later batch cannot reuse it
+                // (and its .part) while the queue still owns it.
+                var reservedPath = Path.GetFullPath(plans[index].OutputPath);
+                reservedOutputs.Add(reservedPath);
+                reservedByJob[jobId] = reservedPath;
+
+                submitted++;
+            }
+            catch (FileNotFoundException exception)
+            {
+                failed++;
+                firstError ??= exception.Message;
+                file.StatusText = "无法入队";
+            }
+            catch (VideoConfigurationException exception)
+            {
+                failed++;
+                firstError ??= $"{file.FileName}：{exception.Message}";
+                file.StatusText = "参数错误";
+            }
+            catch (Exception exception)
+            {
+                failed++;
+                firstError ??= $"{file.FileName}：{exception.Message}";
+                file.StatusText = "无法入队";
+            }
+        }
+
+        if (failed > 0)
+        {
+            var suffix = failed > 1 ? $"（共 {failed} 个文件失败）" : string.Empty;
+            ShowInfoBar("部分文件未能入队", $"{firstError}{suffix}", InfoBarSeverity.Error);
+        }
+
+        StatusMessage = submitted > 0 ? $"已提交 {submitted} 个任务。" : "没有可提交的任务。";
+    }
+
+    [RelayCommand]
+    private void ResetAdvancedOptions()
+    {
+        Gop = double.NaN;
+        BFrames = double.NaN;
+        ReferenceFrames = double.NaN;
+        LookaheadFrames = double.NaN;
+        MaxBitrateKbps = double.NaN;
+        BufferSizeKbps = double.NaN;
+        ProfileOverride = string.Empty;
+        LevelOverride = string.Empty;
+        PixelFormatOverride = string.Empty;
+        EncoderPrivateParameters = string.Empty;
+        ExtraVideoFilters = string.Empty;
+        ExtraArguments = string.Empty;
+    }
+
+    [RelayCommand]
+    private void ClearAll()
+    {
+        foreach (var file in Items.ToList())
+        {
+            CancelProbe(file);
+        }
+
+        knownPaths.Clear();
+        Items.Clear();
+        pendingProbes = 0;
+        UpdateStartState();
+        StatusMessage = "就绪";
+        CloseInfoBar();
+    }
+
+    [RelayCommand]
+    private void RemoveFile(VideoFileItem? file)
+    {
+        if (file is null)
+        {
+            return;
+        }
+
+        if (file.JobId is { } jobId)
+        {
+            queue.TryCancel(jobId);
+        }
+
+        CancelProbe(file);
+
+        if (ReferenceEquals(SelectedFile, file))
+        {
+            SelectedFile = null;
+        }
+
+        knownPaths.Remove(file.FullPath);
+        Items.Remove(file);
+    }
+
+    [RelayCommand]
+    private void RemoveSelected() => RemoveFile(SelectedFile);
+
+    [RelayCommand]
+    private void CancelFile(VideoFileItem? file)
+    {
+        if (file?.JobId is { } jobId)
+        {
+            queue.TryCancel(jobId);
+        }
+    }
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+
+        switch (e.PropertyName)
+        {
+            case nameof(CommandPreview):
+            case nameof(StatusMessage):
+            case nameof(IsInfoBarOpen):
+            case nameof(InfoBarTitle):
+            case nameof(InfoBarMessage):
+            case nameof(Severity):
+            case nameof(MirrorHint):
+            case nameof(MirrorToggleEnabled):
+            case nameof(HasItems):
+            case nameof(CanStartBatch):
+            case nameof(FileCountLabel):
+            case nameof(EmptyListVisibility):
+            case nameof(DropOverlay):
+            case nameof(DropZoneHeadline):
+            case nameof(DropZoneDescription):
+            case nameof(CropFieldsVisibility):
+            case nameof(EncoderOptions):
+            case nameof(MaxQuality):
+            case nameof(SelectedBrandDescription):
+            case nameof(SelectedFile):
+            case nameof(SelectedFileVisibility):
+            case nameof(NoSelectionVisibility):
+            case nameof(AutoEncoderHint):
+            case nameof(AutoEncoderHintVisibility):
+                return;
+            case nameof(IsDropActive):
+                OnPropertyChanged(nameof(DropOverlay));
+                return;
+        }
+
+        RefreshPreview();
+    }
+
+    protected override void OnLocalOutputPathChanged() => RefreshMirror();
+
+    protected override void OnOutputPathModeChanged() => RefreshMirror();
+
+    protected override void OnGlobalOutputPathChanged() => RefreshMirror();
+
+    partial void OnPreserveFolderStructureChanged(bool value)
+    {
+        if (updatingStructure)
+        {
+            return;
+        }
+
+        preserveStructureTouched = true;
+        RefreshMirror();
+    }
+
+    partial void OnCropEnabledChanged(bool value) => OnPropertyChanged(nameof(CropFieldsVisibility));
+
+    partial void OnSelectedEncoderChanged(SelectOption<VideoEncoder>? value)
+    {
+        OnPropertyChanged(nameof(MaxQuality));
+        NotifyAutoEncoderHint();
+    }
+
+
+    partial void OnSelectedFileChanged(VideoFileItem? value)
+    {
+        OnPropertyChanged(nameof(SelectedFileVisibility));
+        OnPropertyChanged(nameof(NoSelectionVisibility));
+        RefreshPreview();
+    }
+
+    partial void OnSelectedBrandChanged(SelectOption<VideoBrand>? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        ApplySettings(VideoBrandPresets.Get(value.Value).Settings);
+        OnPropertyChanged(nameof(SelectedBrandDescription));
+    }
+
+    private void ApplySettings(VideoSettings settings)
+    {
+        SelectedEncoder = Find(EncoderOptions, settings.Encoder);
+        SelectedSpeed = Find(SpeedOptions, settings.Speed);
+        SelectedContainer = Find(ContainerOptions, settings.Container);
+        SelectedBitDepth = Find(BitDepthOptions, settings.BitDepth);
+        SelectedAudio = Find(AudioOptions, settings.Audio);
+        SelectedDenoise = Find(DenoiseOptions, settings.Denoise);
+        SelectedSharpen = Find(SharpenOptions, settings.Sharpen);
+        SelectedRotation = Find(RotationOptions, settings.Rotation);
+        SelectedHdr = Find(HdrOptions, settings.Hdr);
+        Quality = settings.Quality;
+    }
+
+    private static SelectOption<T>? Find<T>(IReadOnlyList<SelectOption<T>> options, T value)
+    {
+        foreach (var option in options)
+        {
+            if (EqualityComparer<T>.Default.Equals(option.Value, value))
+            {
+                return option;
+            }
+        }
+
+        return options.Count > 0 ? options[0] : null;
+    }
+
+    private VideoSettings CreateSettings()
+    {
+        var encoder = SelectedEncoder;
+        var speed = SelectedSpeed;
+        var container = SelectedContainer;
+        var bitDepth = SelectedBitDepth;
+        var audio = SelectedAudio;
+        var denoise = SelectedDenoise;
+        var sharpen = SelectedSharpen;
+        var rotation = SelectedRotation;
+        var hdr = SelectedHdr;
+
+        if (encoder is null
+            || speed is null
+            || container is null
+            || bitDepth is null
+            || audio is null
+            || denoise is null
+            || sharpen is null
+            || rotation is null
+            || hdr is null)
+        {
+            throw new VideoConfigurationException("参数面板尚未就绪，请稍后再试。");
+        }
+
+        VideoCrop? crop = null;
+        if (CropEnabled)
+        {
+            crop = new VideoCrop(
+                PositiveInt(CropWidth, "裁剪宽度") ?? 0,
+                PositiveInt(CropHeight, "裁剪高度") ?? 0,
+                NonNegativeInt(CropX, "裁剪起点 X"),
+                NonNegativeInt(CropY, "裁剪起点 Y"));
+        }
+
+        var settings = new VideoSettings
+        {
+            Encoder = encoder.Value,
+            Speed = speed.Value,
+            Quality = double.IsNaN(Quality) ? 24 : (int)Math.Round(Quality),
+            Container = container.Value,
+            BitDepth = bitDepth.Value,
+            Width = PositiveInt(ScaleWidth, "缩放宽度"),
+            Height = PositiveInt(ScaleHeight, "缩放高度"),
+            Crop = crop,
+            FrameRate = double.IsNaN(FrameRate) ? null : FrameRate,
+            Rotation = rotation.Value,
+            Denoise = denoise.Value,
+            Sharpen = sharpen.Value,
+            Deinterlace = Deinterlace,
+            Hdr = hdr.Value,
+            Audio = audio.Value,
+            Brand = SelectedBrand?.Value ?? VideoBrand.Custom,
+            Advanced = new VideoAdvancedSettings
+            {
+                GopFrames = OptionalInt(Gop),
+                BFrames = OptionalInt(BFrames),
+                ReferenceFrames = OptionalInt(ReferenceFrames),
+                LookaheadFrames = OptionalInt(LookaheadFrames),
+                MaxBitrateKbps = OptionalInt(MaxBitrateKbps),
+                BufferSizeKbps = OptionalInt(BufferSizeKbps),
+                Profile = OptionalText(ProfileOverride),
+                Level = OptionalText(LevelOverride),
+                PixelFormat = OptionalText(PixelFormatOverride),
+                EncoderPrivateParameters = OptionalText(EncoderPrivateParameters),
+                ExtraVideoFilters = OptionalText(ExtraVideoFilters),
+                ExtraArguments = OptionalText(ExtraArguments),
+            },
+        };
+
+        // “自动” is a panel concept only: the preview and the queued job both see the concrete encoder.
+        return AutoEncoderSelector.ResolveSettings(
+            settings,
+            encoderSelectionCapabilities,
+            sourceNeedsTenBit: AnySourceNeedsTenBit());
+    }
+
+    private void RefreshMirror()
+    {
+        var paths = Items.Select(file => file.FullPath).ToList();
+        MirrorPlan current;
+
+        try
+        {
+            var baseDirectory = ResolveOutputBaseDirectory(paths.Count > 0 ? paths[0] : null);
+            var structural = OutputMirror.Analyze(paths, baseDirectory, preserveStructure: true);
+
+            if (!preserveStructureTouched)
+            {
+                updatingStructure = true;
+                try
+                {
+                    PreserveFolderStructure = structural.CanMirror;
+                }
+                finally
+                {
+                    updatingStructure = false;
+                }
+            }
+
+            current = OutputMirror.Analyze(paths, baseDirectory, PreserveFolderStructure);
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException or NotSupportedException)
+        {
+            current = new MirrorPlan(
+                null,
+                false,
+                MirrorDisabledReason.NoCommonRoot,
+                false,
+                "输出目录路径无效，已关闭“保留子文件夹结构”。");
+        }
+
+        mirrorPlan = current;
+
+        foreach (var file in Items)
+        {
+            file.RelativePathText = OutputMirror.GetRelativePath(file.FullPath, mirrorPlan);
+        }
+
+        OnPropertyChanged(nameof(MirrorHint));
+        OnPropertyChanged(nameof(MirrorToggleEnabled));
+        RefreshPreview();
+    }
+
+    private void RefreshPreview()
+    {
+        // Bit-depth/HDR/source changes can flip what Auto resolves to even before a preview exists.
+        NotifyAutoEncoderHint();
+
+        try
+        {
+            var file = SelectedFile ?? Items.FirstOrDefault();
+            if (file is null)
+            {
+                CommandPreview = "导入文件后显示命令预览。";
+                return;
+            }
+
+            if (file.IsProbing)
+            {
+                CommandPreview = "正在探测媒体信息…";
+                return;
+            }
+
+            if (file.ProbeFailed)
+            {
+                CommandPreview = ProbeFailureText.DescribePreview(file.ProbeSummary);
+                return;
+            }
+
+            var settings = CreateSettings();
+            var input = file.FullPath;
+            var (output, warning) = ResolveOutputPath(file, settings);
+            CommandPreview = FfmpegCommandLine.ToDisplayString(
+                VideoJobBuilder.Build(input, output, settings, file.Probe));
+            if (warning is not null)
+            {
+                CommandPreview += "\n# " + warning;
+            }
+        }
+        catch (Exception exception)
+        {
+            CommandPreview = $"当前参数无法生成命令：{exception.Message}";
+        }
+    }
+
+    private (string OutputPath, string? Warning) ResolveOutputPath(VideoFileItem? file, VideoSettings settings)
+    {
+        var inputPath = file?.FullPath ?? "input.mp4";
+        var resolution = ResolveOutputDirectory(file?.FullPath);
+        var directory = OutputMirror.BuildOutputDirectory(inputPath, resolution.Directory, mirrorPlan);
+        var template = string.IsNullOrWhiteSpace(OutputNameTemplate) ? "{name}_ffmeowpeg" : OutputNameTemplate.Trim();
+
+        var output = outputPlanner.Plan(new OutputPlanRequest(
+            inputPath,
+            directory,
+            template,
+            VideoContainers.Extension(settings.Container))).OutputPath;
+        return (output, resolution.Warning);
+    }
+
+    private string ResolveOutputBaseDirectory(string? firstInputPath)
+    {
+        var resolution = ResolveOutputDirectory(firstInputPath);
+        outputDirectoryWarning = resolution.Warning;
+        outputUsesSourceDirectory = resolution.Source is OutputDirectorySource.SourceDirectory
+            or OutputDirectorySource.FallbackSourceDirectory;
+        return resolution.Directory;
+    }
+
+    /// <summary>
+    /// Runs the hardware trial encodes in the background: the page opens with the full encoder list and is
+    /// narrowed down when the verdicts arrive, so a slow GPU probe never blocks the UI.
+    /// </summary>
+    private async Task ProbeHardwareEncodersAsync()
+    {
+        try
+        {
+            var hardwareProbe = new HardwareEncoderProbe(processRunner, toolchain.FfmpegExecutable);
+            var results = await hardwareProbe.ProbeHardwareAsync().ConfigureAwait(false);
+            Post(() => ApplyHardwareCapabilities(results));
+        }
+        catch (Exception exception)
+        {
+            // A probe crash must not take the page down; showing everything is the documented fallback.
+            Post(() =>
+            {
+                hardwareProbeCompleted = true;
+                hardwareProbeFailed = true;
+                NotifyAutoEncoderHint();
+                ShowInfoBar(
+                    "硬件编码器探测失败",
+                    $"无法完成试编码探测（{exception.Message}），继续显示全部编码器。",
+                    InfoBarSeverity.Warning);
+            });
+        }
+    }
+
+    private void ApplyHardwareCapabilities(IReadOnlyList<HardwareEncoderProbeResult> results)
+    {
+        hardwareProbeCompleted = true;
+        hardwareProbeFailed = false;
+        encoderCapabilities = results.ToDictionary(result => result.Encoder, result => result);
+        encoderSelectionCapabilities = results.ToDictionary(
+            result => result.Encoder,
+            result => new EncoderCapability(result.IsAvailable, result.TenBitAvailable));
+
+        var current = SelectedEncoder?.Value;
+
+        encoderOptions = BuildEncoderOptions();
+        OnPropertyChanged(nameof(EncoderOptions));
+
+        // Replacing ItemsSource can drop the ComboBox selection (the TwoWay binding then writes null back),
+        // and even a surviving selection is a stale instance, because a label may now say "仅 8bit". Always
+        // assign an option from the new list: the same encoder when it survived, otherwise a CPU encoder.
+        // Auto always survives, because its entry does not depend on any probe verdict.
+        SelectedEncoder = encoderOptions.FirstOrDefault(option => option.Value == current)
+            ?? encoderOptions.FirstOrDefault(option => option.Value == VideoEncoder.LibX265)
+            ?? encoderOptions.FirstOrDefault();
+
+        // A manual hardware choice can be hidden by the probe. Fall back to libx265 as before and say so;
+        // never rewrite the user's manual choice into Auto, which they did not ask for.
+        var failedManualChoice = current is { } requested
+            && requested != VideoEncoder.Auto
+            && SelectedEncoder?.Value != requested
+                ? VideoEncoders.Get(requested)
+                : null;
+
+        var hidden = results.Where(result => !result.IsAvailable).ToArray();
+        if (hidden.Length == 0)
+        {
+            hardwareCapabilityNoticeSignature = string.Empty;
+        }
+
+        if (failedManualChoice is not null)
+        {
+            StatusMessage =
+                $"所选编码器 {failedManualChoice.DisplayName} 在本机不可用，"
+                + $"已回退到 {SelectedEncoder?.Label ?? "CPU 编码器"}。";
+        }
+        else if (hidden.Length > 0)
+        {
+            StatusMessage = $"试编码探测完成：已从编码器列表隐藏 {hidden.Length} 个硬件编码器。";
+        }
+
+        // Verdicts change what Auto resolves to, but the ComboBox selection itself may stay value-equal
+        // (SelectOption is a record), so no property change would refresh the command preview. Refresh both
+        // the hint line and the preview deterministically; RefreshPreview starts with NotifyAutoEncoderHint.
+        RefreshPreview();
+
+        if (hidden.Length == 0)
+        {
+            return;
+        }
+
+        // Group by reason, so eight hidden encoders (three NVENC, one AMF AV1, three QSV) still read as a
+        // few lines and no diagnostic is cut off by the InfoBar length limit.
+        var reasons = hidden
+            .GroupBy(result => result.Diagnostic ?? "试编码未通过")
+            .Select(group =>
+                $"• {string.Join("、", group.Select(result => VideoEncoders.Get(result.Encoder).DisplayName))}"
+                + $"：{group.Key}");
+
+        // Which encoders this machine can run is information, not a fault, so the banner is informational.
+        // It is only worth the page-wide banner once per session: the page view model is a singleton whose
+        // probe runs from the constructor, so entering the cached page again never re-probes. A re-probe
+        // that hides a different set is real news and may announce itself again; the same set is not.
+        var signature = string.Join("\n", hidden
+            .OrderBy(result => (int)result.Encoder)
+            .Select(result => $"{result.Encoder}:{result.Diagnostic}"));
+        if (hardwareCapabilityNoticeShown
+            && string.Equals(hardwareCapabilityNoticeSignature, signature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // One InfoBar serves the whole page, real problems included; an informational note must not push an
+        // open warning or error out of sight. Leaving the notice unrecorded lets a later probe raise it.
+        if (IsInfoBarOpen && Severity != InfoBarSeverity.Informational)
+        {
+            return;
+        }
+
+        hardwareCapabilityNoticeShown = true;
+        hardwareCapabilityNoticeSignature = signature;
+        ShowInfoBar(
+            "硬件编码器可用情况",
+            "本机未启用以下硬件编码器，已从编码器列表隐藏：\n"
+                + string.Join("\n", reasons)
+                + "\n如需硬件编码，请检查显卡驱动。",
+            InfoBarSeverity.Informational,
+            maxLength: 4000);
+    }
+
+    /// <summary>
+    /// Builds the encoder list: “自动（推荐）” first, then every CPU encoder plus the hardware encoders the
+    /// probe did not hide. Keeping Auto outside <see cref="VideoEncoders.All"/> means it can never reach
+    /// the job builder.
+    /// </summary>
+    private IReadOnlyList<SelectOption<VideoEncoder>> BuildEncoderOptions()
+    {
+        var options = new List<SelectOption<VideoEncoder>>(VideoEncoders.All.Count + 1)
+        {
+            new(VideoEncoder.Auto, AutoEncoderSelector.AutoDisplayName),
+        };
+
+        options.AddRange(VideoEncoders.All
+            .Where(definition => !definition.IsHardware
+                || !encoderCapabilities.TryGetValue(definition.Encoder, out var capability)
+                || capability.IsAvailable)
+            .Select(definition => new SelectOption<VideoEncoder>(definition.Encoder, EncoderLabel(definition))));
+
+        return options;
+    }
+
+    /// <summary>What the panel would resolve “自动” to right now, used for the hint line.</summary>
+    private VideoEncoderSelection CurrentAutoSelection()
+    {
+        var requiresTenBit = AutoEncoderSelector.RequiresTenBit(
+            SelectedBitDepth?.Value ?? VideoBitDepthMode.Auto,
+            SelectedHdr?.Value ?? VideoHdrMode.Auto,
+            AnySourceNeedsTenBit());
+
+        return AutoEncoderSelector.Select(VideoEncoder.Auto, encoderSelectionCapabilities, requiresTenBit);
+    }
+
+    /// <summary>
+    /// Whether any imported source is 10-bit, so “自动” must not pick hardware that can only encode 8-bit.
+    /// </summary>
+    private bool AnySourceNeedsTenBit() =>
+        Items.Any(file => file.Probe is { } probe && VideoJobBuilder.SourceIsTenBit(probe));
+
+    private void NotifyAutoEncoderHint()
+    {
+        OnPropertyChanged(nameof(AutoEncoderHint));
+        OnPropertyChanged(nameof(AutoEncoderHintVisibility));
+    }
+
+    /// <summary>
+    /// Labels the one fact the static table cannot know: AMF 10-bit is gated by the installed driver, so an
+    /// otherwise working encoder is marked 8-bit only instead of failing the job later.
+    /// </summary>
+    private string EncoderLabel(VideoEncoderDefinition definition)
+    {
+        if (definition.IsHardware
+            && definition.SupportsTenBit
+            && encoderCapabilities.TryGetValue(definition.Encoder, out var capability)
+            && capability.IsAvailable
+            && !capability.TenBitAvailable)
+        {
+            return definition.DisplayName + " · 仅 8bit";
+        }
+
+        return definition.DisplayName;
+    }
+
+    /// <summary>
+    /// Blocks a batch that would ask a hardware encoder for 10-bit output when the trial encode showed it
+    /// cannot deliver it; without this the job fails late inside ffmpeg instead of here.
+    /// </summary>
+    private string? DescribeTenBitProblem(VideoSettings settings)
+    {
+        if (settings.Hdr == VideoHdrMode.TonemapToSdr)
+        {
+            return null;
+        }
+
+        var definition = VideoEncoders.Get(settings.Encoder);
+        if (!definition.IsHardware
+            || !definition.SupportsTenBit
+            || !encoderCapabilities.TryGetValue(settings.Encoder, out var capability)
+            || !capability.IsAvailable
+            || capability.TenBitAvailable)
+        {
+            return null;
+        }
+
+        bool resolvesToTenBit;
+        try
+        {
+            resolvesToTenBit = settings.BitDepth == VideoBitDepthMode.Ten
+                || Items.Any(file => file.Probe is { } source && VideoJobBuilder.ResolveTenBit(settings, source));
+        }
+        catch (VideoConfigurationException)
+        {
+            // A probe without a video stream is reported per file by the normal path; not this guard's job.
+            return null;
+        }
+
+        return resolvesToTenBit
+            ? $"{definition.DisplayName} 在当前显卡/驱动上无法输出 10bit（{capability.Diagnostic ?? "1 帧试编码失败"}）。"
+                + "请把位深改为 8bit，或改用其他可用编码器。"
+            : null;
+    }
+
+    private async Task ProbeFileAsync(VideoFileItem file, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProbeTimeout);
+
+        try
+        {
+            await probeGate.WaitAsync(timeout.Token).ConfigureAwait(false);
+            try
+            {
+                // Video-specific probe: unlike the shared IMediaProbe used by the audio/other pages and
+                // the job queue, it rejects documents without a video stream with a probe- log.
+                var videoProbe = new VideoMediaProbe(processRunner, toolchain.FfprobeExecutable);
+                var info = await videoProbe.ProbeAsync(file.FullPath, timeout.Token).ConfigureAwait(false);
+                Post(() => ApplyProbe(file, info));
+            }
+            finally
+            {
+                probeGate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Post(() =>
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    file.StatusText = "探测已取消";
+                    return;
+                }
+
+                file.ProbeFailed = true;
+                file.StatusText = "探测超时";
+                file.ProbeSummary = $"读取媒体信息超过 {ProbeTimeout.TotalSeconds:0} 秒，已放弃。";
+            });
+        }
+        catch (Exception exception)
+        {
+            Post(() =>
+            {
+                file.ProbeFailed = true;
+                file.StatusText = "探测失败";
+                file.ProbeSummary = exception.Message;
+                ShowInfoBar(
+                    "无法读取媒体信息",
+                    $"{file.FileName}：{exception.Message}",
+                    InfoBarSeverity.Warning);
+            });
+        }
+        finally
+        {
+            Post(() => FinishProbe(file));
+        }
+    }
+
+    private void FinishProbe(VideoFileItem file)
+    {
+        if (probeCancellations.Remove(file, out var cancellation))
+        {
+            cancellation.Dispose();
+        }
+
+        var wasProbing = file.IsProbing;
+        file.IsProbing = false;
+        if (wasProbing && pendingProbes > 0)
+        {
+            pendingProbes--;
+        }
+
+        UpdateStartState();
+        RefreshPreview();
+    }
+
+    /// <summary>Cancels an in-flight probe and stops counting it so Start can re-enable immediately.</summary>
+    private void CancelProbe(VideoFileItem file)
+    {
+        if (probeCancellations.TryGetValue(file, out var cancellation))
+        {
+            cancellation.Cancel();
+        }
+
+        if (file.IsProbing)
+        {
+            file.IsProbing = false;
+            if (pendingProbes > 0)
+            {
+                pendingProbes--;
+            }
+        }
+    }
+
+    private void UpdateStartState()
+    {
+        OnPropertyChanged(nameof(CanStartBatch));
+        OnPropertyChanged(nameof(FileCountLabel));
+        StartBatchCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ApplyProbe(VideoFileItem file, MediaInfo info)
+    {
+        file.Probe = info;
+
+        var video = info.Streams?.FirstOrDefault(stream =>
+            stream.Kind is MediaStreamKind.Video or MediaStreamKind.Image);
+        var duration = info.Duration ?? video?.Duration;
+
+        file.DurationText = FormatDuration(duration);
+        file.ResolutionText = video is { Width: { } width, Height: { } height } ? $"{width}×{height}" : "—";
+        file.CodecText = FormatCodec(video);
+        if (info.SizeBytes is { } size)
+        {
+            file.SizeText = VideoFileItem.FormatSize(size);
+        }
+
+        file.ProbeSummary = BuildProbeSummary(info, video, duration);
+        if (file.StatusText == "探测中…")
+        {
+            file.StatusText = "待处理";
+        }
+
+        if (ReferenceEquals(SelectedFile, file))
+        {
+            OnPropertyChanged(nameof(SelectedFile));
+        }
+
+        RefreshPreview();
+    }
+
+    private void OnFilesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasItems));
+        OnPropertyChanged(nameof(CanStartBatch));
+        OnPropertyChanged(nameof(FileCountLabel));
+        OnPropertyChanged(nameof(EmptyListVisibility));
+        OnPropertyChanged(nameof(DropOverlay));
+        OnPropertyChanged(nameof(DropZoneHeadline));
+        OnPropertyChanged(nameof(DropZoneDescription));
+        UpdateStartState();
+
+        // Adding/removing a 10-bit source changes what Auto resolves to; refresh the hint even when the
+        // full preview refresh is skipped during a batch update.
+        NotifyAutoEncoderHint();
+
+        if (!batchUpdating)
+        {
+            RefreshMirror();
+        }
+    }
+
+    private void OnJobProgressChanged(object? sender, JobProgress progress)
+    {
+        if (dispatcher.HasThreadAccess)
+        {
+            ApplyProgress(progress);
+            return;
+        }
+
+        dispatcher.TryEnqueue(() => ApplyProgress(progress));
+    }
+
+    private void ApplyProgress(JobProgress progress)
+    {
+        if (progress.State is JobState.Completed or JobState.Failed or JobState.Cancelled or JobState.Skipped)
+        {
+            ReleaseReservation(progress.JobId);
+        }
+
+        var file = Items.FirstOrDefault(candidate => candidate.JobId == progress.JobId);
+        if (file is null)
+        {
+            return;
+        }
+
+        file.Percent = double.IsFinite(progress.Percent) ? Math.Clamp(progress.Percent, 0, 100) : 0;
+        file.IsRunning = progress.State is JobState.Pending
+            or JobState.Probing
+            or JobState.Queued
+            or JobState.Running;
+
+        switch (progress.State)
+        {
+            case JobState.Pending:
+                file.StatusText = "等待中";
+                break;
+            case JobState.Probing:
+                file.StatusText = "探测中";
+                break;
+            case JobState.Queued:
+                file.StatusText = "排队中";
+                break;
+            case JobState.Running:
+                file.StatusText = progress.Speed > 0 ? $"转码中 {progress.Speed:0.00}x" : "转码中";
+                break;
+            case JobState.Completed:
+                file.StatusText = "完成";
+                file.Percent = 100;
+                break;
+            case JobState.Failed:
+                file.StatusText = "失败";
+                ShowInfoBar(
+                    "任务失败",
+                    $"{file.FileName}：{progress.Message ?? "ffmpeg 返回错误"}",
+                    InfoBarSeverity.Error);
+                break;
+            case JobState.Cancelled:
+                file.StatusText = "已取消";
+                break;
+            case JobState.Skipped:
+                file.StatusText = "已跳过";
+                break;
+        }
+    }
+
+    private bool IsJobActive(Guid? jobId) =>
+        jobId is { } id
+        && aggregator.GetJobProgress(id) is { } progress
+        && progress.State is JobState.Pending
+            or JobState.Probing
+            or JobState.Queued
+            or JobState.Running;
+
+    private void ReleaseReservation(Guid jobId)
+    {
+        if (reservedByJob.Remove(jobId, out var reservedPath))
+        {
+            reservedOutputs.Remove(reservedPath);
+        }
+    }
+
+    private void Post(Action action)
+    {
+        if (dispatcher.HasThreadAccess)
+        {
+            action();
+        }
+        else
+        {
+            dispatcher.TryEnqueue(() => action());
+        }
+    }
+
+    /// <summary>
+    /// Shows the shared InfoBar. <paramref name="maxLength"/> keeps ordinary messages short; the hardware
+    /// probe raises it because its message lists one diagnostic per hidden encoder.
+    /// </summary>
+    private void ShowInfoBar(string title, string message, InfoBarSeverity infoBarSeverity, int maxLength = 600)
+    {
+        InfoBarTitle = title;
+        InfoBarMessage = message.Length <= maxLength ? message : message[..maxLength];
+        Severity = infoBarSeverity;
+        IsInfoBarOpen = true;
+    }
+
+    private static int? PositiveInt(double value, string label)
+    {
+        if (double.IsNaN(value))
+        {
+            return null;
+        }
+
+        if (value <= 0)
+        {
+            throw new VideoConfigurationException($"{label}必须大于 0；留空表示保持原始值。");
+        }
+
+        return (int)Math.Round(value);
+    }
+
+    private static int? OptionalInt(double value) =>
+        double.IsNaN(value) ? null : (int)Math.Round(value);
+
+    private static string? OptionalText(string value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static int NonNegativeInt(double value, string label)
+    {
+        if (double.IsNaN(value))
+        {
+            return 0;
+        }
+
+        if (value < 0)
+        {
+            throw new VideoConfigurationException($"{label}不能为负数。");
+        }
+
+        return (int)Math.Round(value);
+    }
+
+    private static string FormatDuration(TimeSpan? duration) => duration is { } value
+        ? $"{(int)value.TotalHours:00}:{value.Minutes:00}:{value.Seconds:00}"
+        : "—";
+
+    private static string FormatCodec(MediaStreamInfo? video)
+    {
+        if (video is null)
+        {
+            return "—";
+        }
+
+        var parts = new List<string> { video.CodecName };
+        if (!string.IsNullOrWhiteSpace(video.Profile))
+        {
+            parts.Add(video.Profile);
+        }
+
+        parts.Add($"{video.BitDepth ?? 8}bit");
+        return string.Join(" · ", parts);
+    }
+
+    private static string BuildProbeSummary(MediaInfo info, MediaStreamInfo? video, TimeSpan? duration)
+    {
+        var lines = new List<string>
+        {
+            $"容器 {info.FormatName} · 时长 {FormatDuration(duration)} · 大小 {VideoFileItem.FormatSize(info.SizeBytes)}",
+        };
+
+        if (video is not null)
+        {
+            var resolution = video is { Width: { } width, Height: { } height } ? $"{width}×{height}" : "未知分辨率";
+            var frameRate = video.FrameRate is { } fps ? $"{fps:0.###} fps" : "帧率未知";
+            lines.Add($"{FormatCodec(video)} · {resolution} · {frameRate}");
+
+            if (video.Color is { } color)
+            {
+                var colorParts = new[] { color.Space, color.Transfer, color.Primaries }
+                    .Where(part => !string.IsNullOrWhiteSpace(part));
+                var joined = string.Join(" / ", colorParts);
+                if (joined.Length > 0)
+                {
+                    lines.Add($"色彩 {joined}");
+                }
+            }
+
+            if (video.BitRate is { } videoBitRate)
+            {
+                lines.Add($"视频码率 {videoBitRate / 1_000_000d:0.0} Mb/s");
+            }
+        }
+
+        return string.Join("\n", lines);
+    }
+}
