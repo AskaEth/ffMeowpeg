@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
@@ -9,6 +10,43 @@ public sealed class ProcessRunner : IProcessRunner
 {
     private static readonly TimeSpan PumpDrainTimeout = TimeSpan.FromSeconds(5);
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+    // A binary image pipe cannot pass through RunAsync's UTF-8 line reader. Read to EOF or the
+    // size limit, whichever comes first, and never buffer diagnostic output for a preview.
+    internal static async Task<byte[]?> ReadBinaryOutputAsync(
+        ProcessRunRequest request, int byteLimit, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var process = new Process { StartInfo = CreateStartInfo(request) };
+        if (!process.Start())
+        {
+            return null;
+        }
+
+        using var registration = cancellationToken.Register(() => KillTree(process));
+        var buffer = ArrayPool<byte>.Shared.Rent(byteLimit);
+        try
+        {
+            process.StandardInput.Close();
+            var diagnostics = process.StandardError.BaseStream.CopyToAsync(Stream.Null, cancellationToken);
+            var count = await process.StandardOutput.BaseStream
+                .ReadAtLeastAsync(buffer.AsMemory(0, byteLimit), byteLimit, throwOnEndOfStream: false, cancellationToken)
+                .ConfigureAwait(false);
+            if (count == byteLimit)
+            {
+                KillTree(process);
+            }
+
+            await Task.WhenAll(diagnostics, process.WaitForExitAsync(cancellationToken)).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return process.ExitCode == 0 && count < byteLimit ? buffer[..count] : null;
+        }
+        finally
+        {
+            KillTree(process);
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
 
     public async Task<ProcessRunResult> RunAsync(
         ProcessRunRequest request,

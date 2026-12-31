@@ -28,6 +28,12 @@ public sealed record VideoSettings
     /// <summary>Target height; <c>null</c> keeps the source height.</summary>
     public int? Height { get; init; }
 
+    /// <summary>Fit landscape and portrait inputs in this square without upscaling.</summary>
+    public int? MaxLongEdge { get; init; }
+
+    /// <summary>Approximate size per file in decimal MB. Null uses the normal quality control.</summary>
+    public double? TargetSizeMb { get; init; }
+
     public VideoCrop? Crop { get; init; }
 
     /// <summary>Target frame rate; <c>null</c> keeps the source frame rate.</summary>

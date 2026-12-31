@@ -207,6 +207,24 @@ public sealed class FfprobeMediaProbeTests
 public sealed class VideoMediaProbeTests
 {
     [Fact]
+    public async Task VideoProbe_RejectsAudioWithAttachedCoverArt()
+    {
+        using var directory = new TempDirectory();
+        const string json = """
+            { "streams": [
+                { "codec_type": "audio", "codec_name": "mp3" },
+                { "codec_type": "video", "codec_name": "mjpeg", "disposition": { "attached_pic": 1 } }
+            ] }
+            """;
+        var runner = new StubProcessRunner((_, _) => StubProcessRunner.Success(json));
+        var probe = new VideoMediaProbe(runner, "ffprobe", CreateSink(directory));
+
+        var failure = await Assert.ThrowsAsync<MediaProbeException>(() => probe.ProbeAsync("cover.mp4"));
+
+        Assert.Contains("未找到视频流", failure.Message);
+    }
+
+    [Fact]
     public async Task VideoProbe_ReturnsDocumentWithVideoStream()
     {
         using var directory = new TempDirectory();

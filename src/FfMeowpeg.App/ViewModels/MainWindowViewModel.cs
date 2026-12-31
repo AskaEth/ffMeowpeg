@@ -25,7 +25,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(FailureVisibility))]
     [NotifyPropertyChangedFor(nameof(ToggleGlyph))]
     [NotifyPropertyChangedFor(nameof(ToggleAutomationName))]
-    private bool isProgressExpanded = true;
+    private bool isProgressExpanded;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FailureSummary))]

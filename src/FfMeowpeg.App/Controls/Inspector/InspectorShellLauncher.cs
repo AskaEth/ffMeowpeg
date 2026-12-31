@@ -9,10 +9,6 @@ namespace FfMeowpeg.App.Controls.Inspector;
 /// </summary>
 public static class InspectorShellLauncher
 {
-    /// <summary>True when <paramref name="path"/> still names a file on disk.</summary>
-    public static bool FileExists(string? path) =>
-        !string.IsNullOrWhiteSpace(path) && File.Exists(path);
-
     /// <summary>Opens the file with the shell's default association; returns <c>null</c> on success.</summary>
     public static string? OpenWithDefaultApp(string path)
     {

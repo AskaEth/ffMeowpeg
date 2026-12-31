@@ -40,7 +40,7 @@ public static class AppServices
         services.AddSingleton<VideoPageViewModel>();
         services.AddSingleton<AudioPageViewModel>();
         services.AddSingleton<ImagePageViewModel>();
-        services.AddSingleton<OtherPageViewModel>();
+        services.AddSingleton<ToolboxViewModel>();
         services.AddSingleton<InspectorPageViewModel>();
         services.AddSingleton<MainWindow>();
 
@@ -66,6 +66,11 @@ public static class AppServices
         services.AddSingleton<IOutputPlanner, OutputPlanner>();
         services.AddSingleton<IMediaProbe, SettingsMediaProbe>();
         services.AddSingleton<IEncoderCatalog, SettingsEncoderCatalog>();
+        services.AddSingleton(provider =>
+        {
+            var toolchain = provider.GetRequiredService<MediaToolchain>();
+            return new AudioCoverReader(() => toolchain.FfmpegExecutable);
+        });
         services.AddSingleton<IFfprobeInspectionService>(provider =>
         {
             var toolchain = provider.GetRequiredService<MediaToolchain>();

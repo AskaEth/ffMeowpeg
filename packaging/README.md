@@ -7,11 +7,21 @@
 | 便携版 | `artifacts/ffMeowpeg-<ver>-win-x64-portable/` 与同名 `.zip` | `eng/package-portable.ps1` | 已实现（M15） |
 | 安装包 | `artifacts/ffMeowpeg-<ver>-win-x64-setup.exe` | `eng/package-installer.ps1` | 已实现（M16），复用便携版发布目录 |
 
+## Windows 兼容性与发布检查
+
+最低兼容目标为 Windows 10 1809 x64（内部版本 17763）。便携版打包时会校验 MSBuild 实际计算的 `TargetPlatformMinVersion`、`SupportedOSPlatformVersion` 和安装器的 `MinVersion`。这个检查只验证声明的版本下限，运行表现仍需桌面验证。项目以 .NET 8 为基线。微软已于 2026 年 11 月 10 日结束 [.NET 8 支持](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)，自包含运行时随应用更新。
+
+- 在交互式 Windows 桌面运行 `-LaunchProbe`，检查主窗口能否打开并创建便携配置。SSH 构建可省略此参数，仅验证发布内容。
+- 在 Windows 交互式桌面，从项目目录运行 `.\eng\test-workspaces.ps1 -AppPath '<临时解压目录>\ffMeowpeg.exe'`，用 UI Automation 验证六个工具的进入与返回、三个压缩档位和预设切换。使用独立的测试副本，脚本会启动并关闭该副本。
+- 在 Windows 10 x64 上解压到全新、可写的目录，直接运行 `ffMeowpeg.exe`。检查浅色与深色主题、最小窗口、缩放、导航、文件列表和参数展开收回。
+- 通过文件选择器、拖放和文件夹分别导入常见视频、陌生后缀及无后缀视频。检查封面音频不会进入视频转码任务，移除后可重新导入，用软件编码器完成一次转码并解析输出。
+- `licenses` 内保留随包运行时的许可与第三方声明。公开分发前请核对 [.NET Library License 第 3 条](https://dotnet.microsoft.com/en-us/dotnet_library_license.htm) 和分发者、最终用户适用的条款。
+
 ## 便携版
 
 ### 特性
 
-- 自包含（self-contained）：内置 .NET 8 运行时与 Windows App SDK 运行时，目标机无需预装任何运行时。
+- 自包含（self-contained）：内置 .NET 8 运行时与 Windows App SDK 运行时，目标机无需另装这两套运行时。解压后直接启动，不附带独立的 .NET 安装器。
 - 非打包（unpackaged，`WindowsPackageType=None`）：解压即用，不经过 MSIX 安装。
 - 仅 `win-x64`。
 - 不启用 `PublishSingleFile` 与 trimming（WinUI 3 不支持 trimming）。
@@ -31,7 +41,7 @@
 .\eng\package-portable.ps1 -SkipFfmpegFetch -NoZip
 ```
 
-版本号默认取 `src/FfMeowpeg.App/FfMeowpeg.App.csproj` 的 `<Version>`（当前 `0.1.0`），可用 `-Version` 覆盖；`-Version` 同时写入 `FileVersion` 与 `InformationalVersion`，避免目录/zip 与文件属性不一致。
+版本号默认取 `src/FfMeowpeg.App/FfMeowpeg.App.csproj` 的 `<Version>`（当前 `0.1.1`），可用 `-Version` 覆盖；`-Version` 同时写入 `FileVersion` 与 `InformationalVersion`，避免目录/zip 与文件属性不一致。
 
 脚本要求的工具：
 
@@ -41,11 +51,12 @@
 ### 发布目录内容（关键文件）
 
 ```
-ffMeowpeg-0.1.0-win-x64-portable/
+ffMeowpeg-0.1.1-win-x64-portable/
   ffMeowpeg.exe              主程序（AssemblyName/Product = ffMeowpeg）
   resources.pri              WinUI XAML 资源
   Microsoft.UI.Xaml*.dll     WinUI 3 运行时
   Microsoft.WindowsAppRuntime*.dll
+  licenses\                  .NET 与 Windows App SDK 的许可和第三方声明
   coreclr.dll hostfxr.dll    .NET 运行时（self-contained）
   zh-CN\ zh-TW\ en-us\      WinUI 内置字符串的 MUI 资源（其余语言目录在打包时删除）
   ffmpeg.exe ffprobe.exe     固定版本 FFmpeg（与 exe 同级）
@@ -129,7 +140,7 @@ csproj 的 `<SatelliteResourceLanguages>zh-CN;zh-TW;en</SatelliteResourceLanguag
 - 静默安装示例：
 
   ```powershell
-  .\ffMeowpeg-0.1.0-win-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Tools\ffMeowpeg"
+  .\ffMeowpeg-0.1.1-win-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Tools\ffMeowpeg"
   ```
 
 - AppId 固定为 `{6A207EE8-5294-447D-9442-ABA2B0051159}`，同一版本或新版本覆盖安装会复用卸载项。

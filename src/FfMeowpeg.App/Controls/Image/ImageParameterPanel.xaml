@@ -5,10 +5,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FfMeowpeg.App.Controls">
 
-    <StackPanel Spacing="12">
-        <TextBlock Text="图片参数" Style="{ThemeResource SubtitleTextBlockStyle}" />
-
-        <controls:ResponsiveColumnsPanel>
+    <controls:ResponsiveColumnsPanel MinColumnWidth="320" ColumnSpacing="14" RowSpacing="10">
+        <Border Style="{StaticResource WorkspaceCard}" Padding="14">
             <StackPanel Spacing="12">
                 <ComboBox
                     Header="处理模式"
@@ -31,10 +29,11 @@
                     IsClosable="True"
                     CloseButtonClick="OnPanelMessageClosed" />
             </StackPanel>
+        </Border>
 
-            <StackPanel
-                Spacing="8"
-                Visibility="{Binding FormatSectionVisibility, Mode=OneWay}">
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                  Header="格式与质量" IsExpanded="True" Visibility="{Binding FormatSectionVisibility, Mode=OneWay}">
+            <StackPanel Spacing="8">
                 <ComboBox
                     Header="输出格式"
                     HorizontalAlignment="Stretch"
@@ -90,372 +89,372 @@
                     SelectedItem="{Binding SelectedChroma, Mode=TwoWay}"
                     Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
             </StackPanel>
+        </Expander>
 
-            <Expander
-                Header="尺寸与方向"
-                IsExpanded="False"
-                Visibility="{Binding SizeSectionVisibility, Mode=OneWay}">
-                <StackPanel Spacing="8">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <NumberBox
-                            Grid.Column="0"
-                            Header="宽（0=自动）"
-                            Minimum="0"
-                            Maximum="20000"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding ResizeWidth, Mode=TwoWay}" />
-                        <NumberBox
-                            Grid.Column="1"
-                            Header="高（0=自动）"
-                            Minimum="0"
-                            Maximum="20000"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding ResizeHeight, Mode=TwoWay}"
-                            Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
-                    </Grid>
-
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+            Header="尺寸与方向"
+            IsExpanded="False"
+            Visibility="{Binding SizeSectionVisibility, Mode=OneWay}">
+            <StackPanel Spacing="8">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
                     <NumberBox
-                        Header="缩放百分比（0=关闭）"
-                        Minimum="0"
-                        Maximum="1000"
-                        SpinButtonPlacementMode="Compact"
-                        Value="{Binding ResizePercent, Mode=TwoWay}"
-                        Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
-
-                    <ComboBox
-                        Header="缩放方式"
-                        HorizontalAlignment="Stretch"
-                        DisplayMemberPath="Label"
-                        ItemsSource="{Binding FitOptions, Mode=OneWay}"
-                        SelectedItem="{Binding SelectedFit, Mode=TwoWay}"
-                        Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
-
-                    <ToggleSwitch
-                        Header="不放大（只缩小）"
-                        IsOn="{Binding NoUpscale, Mode=TwoWay}"
-                        Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
-
-                    <TextBlock
-                        Text="裁剪（宽高为 0 时关闭）"
-                        Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                    <Grid ColumnSpacing="8" RowSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <NumberBox
-                            Grid.Row="0"
-                            Grid.Column="0"
-                            Header="X"
-                            Minimum="0"
-                            Maximum="20000"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding CropX, Mode=TwoWay}" />
-                        <NumberBox
-                            Grid.Row="0"
-                            Grid.Column="1"
-                            Header="Y"
-                            Minimum="0"
-                            Maximum="20000"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding CropY, Mode=TwoWay}" />
-                        <NumberBox
-                            Grid.Row="1"
-                            Grid.Column="0"
-                            Header="宽"
-                            Minimum="0"
-                            Maximum="20000"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding CropWidth, Mode=TwoWay}" />
-                        <NumberBox
-                            Grid.Row="1"
-                            Grid.Column="1"
-                            Header="高"
-                            Minimum="0"
-                            Maximum="20000"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding CropHeight, Mode=TwoWay}" />
-                    </Grid>
-
-                    <ComboBox
-                        Header="旋转"
-                        HorizontalAlignment="Stretch"
-                        DisplayMemberPath="Label"
-                        ItemsSource="{Binding RotationOptions, Mode=OneWay}"
-                        SelectedItem="{Binding SelectedRotation, Mode=TwoWay}" />
-
-                    <ComboBox
-                        Header="EXIF 方向"
-                        HorizontalAlignment="Stretch"
-                        DisplayMemberPath="Label"
-                        ItemsSource="{Binding OrientationOptions, Mode=OneWay}"
-                        SelectedItem="{Binding SelectedExif, Mode=TwoWay}"
-                        Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
-                    <TextBlock
-                        Text="强制或忽略方向时 PNG 会在完成后剥离 EXIF（含方向标记）；JPEG XL 不支持强制方向。"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
-
-                    <NumberBox
-                        Header="DPI（0=不写入）"
-                        Minimum="0"
-                        Maximum="65535"
-                        SpinButtonPlacementMode="Compact"
-                        IsEnabled="{Binding DpiEnabled, Mode=OneWay}"
-                        Value="{Binding Dpi, Mode=TwoWay}"
-                        Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
-                </StackPanel>
-            </Expander>
-
-            <Expander
-                Header="序列与动图"
-                IsExpanded="False"
-                Visibility="{Binding SequenceSectionVisibility, Mode=OneWay}">
-                <StackPanel Spacing="8">
-                    <ComboBox
-                        Header="动图格式"
-                        HorizontalAlignment="Stretch"
-                        DisplayMemberPath="Label"
-                        ItemsSource="{Binding AnimatedFormats, Mode=OneWay}"
-                        SelectedItem="{Binding SelectedAnimatedFormat, Mode=TwoWay}"
-                        Visibility="{Binding AnimatedVisibility, Mode=OneWay}" />
-
-                    <ComboBox
-                        Header="合成格式"
-                        HorizontalAlignment="Stretch"
-                        DisplayMemberPath="Label"
-                        ItemsSource="{Binding SequenceFormats, Mode=OneWay}"
-                        SelectedItem="{Binding SelectedSequenceFormat, Mode=TwoWay}"
-                        Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
-
-                    <NumberBox
-                        Header="帧率"
-                        Minimum="1"
-                        Maximum="240"
-                        SmallChange="1"
-                        SpinButtonPlacementMode="Compact"
-                        Value="{Binding FrameRate, Mode=TwoWay}" />
-
-                    <NumberBox
-                        Header="静态图时长（秒）"
-                        Minimum="0.1"
-                        Maximum="3600"
-                        SmallChange="1"
-                        SpinButtonPlacementMode="Compact"
-                        Value="{Binding StillImageDuration, Mode=TwoWay}"
-                        Visibility="{Binding StillDurationVisibility, Mode=OneWay}" />
-                    <TextBlock
-                        Text="静态图动图会按此时长循环（-stream_loop -1 -t），视频输入忽略该值。"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Visibility="{Binding StillDurationVisibility, Mode=OneWay}" />
-
-                    <NumberBox
-                        Header="缩放宽度（0=原尺寸）"
+                        Grid.Column="0"
+                        Header="宽（0=自动）"
                         Minimum="0"
                         Maximum="20000"
                         SpinButtonPlacementMode="Compact"
                         Value="{Binding ResizeWidth, Mode=TwoWay}" />
-
-                    <StackPanel
-                        Spacing="8"
-                        Visibility="{Binding AnimatedSectionVisibility, Mode=OneWay}">
-                        <NumberBox
-                            Header="调色板颜色数（2-256）"
-                            Minimum="2"
-                            Maximum="256"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding PaletteColors, Mode=TwoWay}" />
-
-                        <ComboBox
-                            Header="调色板"
-                            HorizontalAlignment="Stretch"
-                            DisplayMemberPath="Label"
-                            IsEnabled="{Binding PaletteEnabled, Mode=OneWay}"
-                            ItemsSource="{Binding PaletteOptions, Mode=OneWay}"
-                            SelectedItem="{Binding SelectedPaletteMode, Mode=TwoWay}" />
-
-                        <TextBlock
-                            Text="{Binding PaletteNote, Mode=OneWay}"
-                            Style="{ThemeResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap" />
-
-                        <NumberBox
-                            Header="质量（WebP 有损）"
-                            Minimum="1"
-                            Maximum="100"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding Quality, Mode=TwoWay}" />
-
-                        <NumberBox
-                            Header="循环次数（0=无限）"
-                            Minimum="0"
-                            Maximum="1000"
-                            SpinButtonPlacementMode="Compact"
-                            Value="{Binding LoopCount, Mode=TwoWay}" />
-
-                        <ToggleSwitch
-                            Header="无损（仅 WebP）"
-                            IsEnabled="{Binding AnimatedLosslessEnabled, Mode=OneWay}"
-                            IsOn="{Binding IsLossless, Mode=TwoWay}" />
-                    </StackPanel>
-
-                    <TextBox
-                        Header="帧文件名模板（需含 %05d）"
-                        Text="{Binding FramePattern, Mode=TwoWay}"
-                        Visibility="{Binding FrameSequenceVisibility, Mode=OneWay}" />
-
                     <NumberBox
-                        Header="起始序号"
+                        Grid.Column="1"
+                        Header="高（0=自动）"
                         Minimum="0"
-                        Maximum="1000000"
+                        Maximum="20000"
                         SpinButtonPlacementMode="Compact"
-                        Value="{Binding FrameStartNumber, Mode=TwoWay}"
-                        Visibility="{Binding FrameSequenceVisibility, Mode=OneWay}" />
+                        Value="{Binding ResizeHeight, Mode=TwoWay}"
+                        Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
+                </Grid>
 
-                    <TextBox
-                        Header="帧序列通配符"
-                        PlaceholderText="C:\frames\f_%05d.png"
-                        Text="{Binding SequenceInputPattern, Mode=TwoWay}"
-                        Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
+                <NumberBox
+                    Header="缩放百分比（0=关闭）"
+                    Minimum="0"
+                    Maximum="1000"
+                    SpinButtonPlacementMode="Compact"
+                    Value="{Binding ResizePercent, Mode=TwoWay}"
+                    Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
 
-                    <TextBox
-                        Header="输出文件名（不含扩展名）"
-                        Text="{Binding SequenceOutputName, Mode=TwoWay}"
-                        Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
+                <ComboBox
+                    Header="缩放方式"
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    ItemsSource="{Binding FitOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedFit, Mode=TwoWay}"
+                    Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
 
+                <ToggleSwitch
+                    Header="不放大（只缩小）"
+                    IsOn="{Binding NoUpscale, Mode=TwoWay}"
+                    Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
+
+                <TextBlock
+                    Text="裁剪（宽高为 0 时关闭）"
+                    Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <Grid ColumnSpacing="8" RowSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <NumberBox
-                        Header="MP4 CRF（0-51）"
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        Header="X"
                         Minimum="0"
-                        Maximum="51"
+                        Maximum="20000"
                         SpinButtonPlacementMode="Compact"
-                        Value="{Binding SequenceCrf, Mode=TwoWay}"
-                        Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
-                </StackPanel>
-            </Expander>
+                        Value="{Binding CropX, Mode=TwoWay}" />
+                    <NumberBox
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        Header="Y"
+                        Minimum="0"
+                        Maximum="20000"
+                        SpinButtonPlacementMode="Compact"
+                        Value="{Binding CropY, Mode=TwoWay}" />
+                    <NumberBox
+                        Grid.Row="1"
+                        Grid.Column="0"
+                        Header="宽"
+                        Minimum="0"
+                        Maximum="20000"
+                        SpinButtonPlacementMode="Compact"
+                        Value="{Binding CropWidth, Mode=TwoWay}" />
+                    <NumberBox
+                        Grid.Row="1"
+                        Grid.Column="1"
+                        Header="高"
+                        Minimum="0"
+                        Maximum="20000"
+                        SpinButtonPlacementMode="Compact"
+                        Value="{Binding CropHeight, Mode=TwoWay}" />
+                </Grid>
 
-            <Expander Header="元数据" IsExpanded="False">
-                <StackPanel Spacing="8">
-                    <ToggleSwitch
-                        Header="保留元数据"
-                        IsEnabled="{Binding MetadataToggleEnabled, Mode=OneWay}"
-                        IsOn="{Binding PreserveMetadata, Mode=TwoWay}" />
-                    <TextBlock
-                        Text="{Binding MetadataNote, Mode=OneWay}"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap" />
-                </StackPanel>
-            </Expander>
+                <ComboBox
+                    Header="旋转"
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    ItemsSource="{Binding RotationOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedRotation, Mode=TwoWay}" />
 
-            <Expander Header="输出" IsExpanded="True">
-                <StackPanel Spacing="8">
-                    <ToggleSwitch
-                        AutomationProperties.Name="使用全局路径"
-                        Header="使用全局路径"
-                        IsOn="{Binding UseGlobalOutputPath, Mode=TwoWay}" />
-                    <TextBox
-                        AutomationProperties.Name="输出目录"
-                        Header="输出目录"
-                        IsEnabled="{Binding IsLocalOutputPathEnabled, Mode=OneWay}"
-                        PlaceholderText="留空表示与源文件同目录"
-                        Text="{Binding OutputDirectory, Mode=TwoWay}"
-                        TextWrapping="Wrap" />
-                    <Button
-                        Content="选择输出文件夹"
-                        HorizontalAlignment="Stretch"
-                        IsEnabled="{Binding IsLocalOutputPathEnabled, Mode=OneWay}"
-                        Click="OnPickOutputFolder" />
-                    <TextBlock
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Text="{Binding GlobalOutputPathHint, Mode=OneWay}"
-                        TextWrapping="Wrap" />
+                <ComboBox
+                    Header="EXIF 方向"
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    ItemsSource="{Binding OrientationOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedExif, Mode=TwoWay}"
+                    Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
+                <TextBlock
+                    Text="强制或忽略方向时 PNG 会在完成后剥离 EXIF（含方向标记）；JPEG XL 不支持强制方向。"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap"
+                    Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
 
-                    <ToggleSwitch
-                        Header="保留子文件夹结构"
-                        IsEnabled="{Binding PreserveStructureEnabled, Mode=OneWay}"
-                        IsOn="{Binding PreserveStructure, Mode=TwoWay}" />
-                    <TextBlock
-                        Text="{Binding MirrorNote, Mode=OneWay}"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap" />
+                <NumberBox
+                    Header="DPI（0=不写入）"
+                    Minimum="0"
+                    Maximum="65535"
+                    SpinButtonPlacementMode="Compact"
+                    IsEnabled="{Binding DpiEnabled, Mode=OneWay}"
+                    Value="{Binding Dpi, Mode=TwoWay}"
+                    Visibility="{Binding StillOnlyVisibility, Mode=OneWay}" />
+            </StackPanel>
+        </Expander>
 
-                    <TextBox
-                        Header="文件名模板"
-                        Text="{Binding OutputTemplate, Mode=TwoWay}"
-                        Visibility="{Binding TemplateVisibility, Mode=OneWay}" />
-                    <TextBlock
-                        Text="可用变量：{name}、{filename}、{ext}、{parent}"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Visibility="{Binding TemplateVisibility, Mode=OneWay}" />
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+            Header="序列与动图"
+            IsExpanded="False"
+            Visibility="{Binding SequenceSectionVisibility, Mode=OneWay}">
+            <StackPanel Spacing="8">
+                <ComboBox
+                    Header="动图格式"
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    ItemsSource="{Binding AnimatedFormats, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedAnimatedFormat, Mode=TwoWay}"
+                    Visibility="{Binding AnimatedVisibility, Mode=OneWay}" />
+
+                <ComboBox
+                    Header="合成格式"
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    ItemsSource="{Binding SequenceFormats, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedSequenceFormat, Mode=TwoWay}"
+                    Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
+
+                <NumberBox
+                    Header="帧率"
+                    Minimum="1"
+                    Maximum="240"
+                    SmallChange="1"
+                    SpinButtonPlacementMode="Compact"
+                    Value="{Binding FrameRate, Mode=TwoWay}" />
+
+                <NumberBox
+                    Header="静态图时长（秒）"
+                    Minimum="0.1"
+                    Maximum="3600"
+                    SmallChange="1"
+                    SpinButtonPlacementMode="Compact"
+                    Value="{Binding StillImageDuration, Mode=TwoWay}"
+                    Visibility="{Binding StillDurationVisibility, Mode=OneWay}" />
+                <TextBlock
+                    Text="静态图动图会按此时长循环（-stream_loop -1 -t），视频输入忽略该值。"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap"
+                    Visibility="{Binding StillDurationVisibility, Mode=OneWay}" />
+
+                <NumberBox
+                    Header="缩放宽度（0=原尺寸）"
+                    Minimum="0"
+                    Maximum="20000"
+                    SpinButtonPlacementMode="Compact"
+                    Value="{Binding ResizeWidth, Mode=TwoWay}" />
+
+                <StackPanel
+                    Spacing="8"
+                    Visibility="{Binding AnimatedSectionVisibility, Mode=OneWay}">
+                    <NumberBox
+                        Header="调色板颜色数（2-256）"
+                        Minimum="2"
+                        Maximum="256"
+                        SpinButtonPlacementMode="Compact"
+                        Value="{Binding PaletteColors, Mode=TwoWay}" />
 
                     <ComboBox
-                        Header="冲突策略"
+                        Header="调色板"
                         HorizontalAlignment="Stretch"
                         DisplayMemberPath="Label"
-                        ItemsSource="{Binding ConflictOptions, Mode=OneWay}"
-                        SelectedItem="{Binding SelectedConflict, Mode=TwoWay}" />
+                        IsEnabled="{Binding PaletteEnabled, Mode=OneWay}"
+                        ItemsSource="{Binding PaletteOptions, Mode=OneWay}"
+                        SelectedItem="{Binding SelectedPaletteMode, Mode=TwoWay}" />
+
                     <TextBlock
-                        Text="冲突策略与设置页共用同一项；修改后会写回全局设置，任务队列按它决定覆盖/改名/跳过。"
+                        Text="{Binding PaletteNote, Mode=OneWay}"
                         Style="{ThemeResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap" />
-                </StackPanel>
-            </Expander>
 
-            <Expander Header="导入结构" IsExpanded="False">
-                <StackPanel Spacing="8">
-                    <TextBlock
-                        Text="{Binding StructureSummary, Mode=OneWay}"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap" />
-                    <ItemsRepeater ItemsSource="{Binding ImportedStructure, Mode=OneWay}">
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Padding="0,4" Spacing="2">
-                                    <TextBlock
-                                        Text="{Binding RelativePath}"
-                                        Style="{ThemeResource BodyTextBlockStyle}"
-                                        TextTrimming="CharacterEllipsis"
-                                        ToolTipService.ToolTip="{Binding OutputPath}" />
-                                    <TextBlock
-                                        Text="{Binding OutputPath}"
-                                        Style="{ThemeResource CaptionTextBlockStyle}"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        TextTrimming="CharacterEllipsis"
-                                        ToolTipService.ToolTip="{Binding OutputPath}" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
-            </Expander>
+                    <NumberBox
+                        Header="质量（WebP 有损）"
+                        Minimum="1"
+                        Maximum="100"
+                        SpinButtonPlacementMode="Compact"
+                        Value="{Binding Quality, Mode=TwoWay}" />
 
-            <Expander Header="命令预览" IsExpanded="True">
+                    <NumberBox
+                        Header="循环次数（0=无限）"
+                        Minimum="0"
+                        Maximum="1000"
+                        SpinButtonPlacementMode="Compact"
+                        Value="{Binding LoopCount, Mode=TwoWay}" />
+
+                    <ToggleSwitch
+                        Header="无损（仅 WebP）"
+                        IsEnabled="{Binding AnimatedLosslessEnabled, Mode=OneWay}"
+                        IsOn="{Binding IsLossless, Mode=TwoWay}" />
+                </StackPanel>
+
                 <TextBox
-                    Text="{Binding CommandPreview, Mode=OneWay}"
-                    IsReadOnly="True"
-                    AcceptsReturn="True"
+                    Header="帧文件名模板（需含 %05d）"
+                    Text="{Binding FramePattern, Mode=TwoWay}"
+                    Visibility="{Binding FrameSequenceVisibility, Mode=OneWay}" />
+
+                <NumberBox
+                    Header="起始序号"
+                    Minimum="0"
+                    Maximum="1000000"
+                    SpinButtonPlacementMode="Compact"
+                    Value="{Binding FrameStartNumber, Mode=TwoWay}"
+                    Visibility="{Binding FrameSequenceVisibility, Mode=OneWay}" />
+
+                <TextBox
+                    Header="帧序列通配符"
+                    PlaceholderText="C:\frames\f_%05d.png"
+                    Text="{Binding SequenceInputPattern, Mode=TwoWay}"
+                    Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
+
+                <TextBox
+                    Header="输出文件名（不含扩展名）"
+                    Text="{Binding SequenceOutputName, Mode=TwoWay}"
+                    Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
+
+                <NumberBox
+                    Header="MP4 CRF（0-51）"
+                    Minimum="0"
+                    Maximum="51"
+                    SpinButtonPlacementMode="Compact"
+                    Value="{Binding SequenceCrf, Mode=TwoWay}"
+                    Visibility="{Binding SequenceVideoVisibility, Mode=OneWay}" />
+            </StackPanel>
+        </Expander>
+
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="元数据" IsExpanded="False">
+            <StackPanel Spacing="8">
+                <ToggleSwitch
+                    Header="保留元数据"
+                    IsEnabled="{Binding MetadataToggleEnabled, Mode=OneWay}"
+                    IsOn="{Binding PreserveMetadata, Mode=TwoWay}" />
+                <TextBlock
+                    Text="{Binding MetadataNote, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </Expander>
+
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="输出" IsExpanded="True">
+            <StackPanel Spacing="8">
+                <ToggleSwitch
+                    AutomationProperties.Name="使用全局路径"
+                    Header="使用全局路径"
+                    IsOn="{Binding UseGlobalOutputPath, Mode=TwoWay}" />
+                <TextBox
+                    AutomationProperties.Name="输出目录"
+                    Header="输出目录"
+                    IsEnabled="{Binding IsLocalOutputPathEnabled, Mode=OneWay}"
+                    PlaceholderText="留空表示与源文件同目录"
+                    Text="{Binding OutputDirectory, Mode=TwoWay}"
+                    TextWrapping="Wrap" />
+                <Button
+                    Content="选择输出文件夹"
+                    HorizontalAlignment="Stretch"
+                    IsEnabled="{Binding IsLocalOutputPathEnabled, Mode=OneWay}"
+                    Click="OnPickOutputFolder" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Text="{Binding GlobalOutputPathHint, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+
+                <ToggleSwitch
+                    Header="保留子文件夹结构"
+                    IsEnabled="{Binding PreserveStructureEnabled, Mode=OneWay}"
+                    IsOn="{Binding PreserveStructure, Mode=TwoWay}" />
+                <TextBlock
+                    Text="{Binding MirrorNote, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+
+                <TextBox
+                    Header="文件名模板"
+                    Text="{Binding OutputTemplate, Mode=TwoWay}"
+                    Visibility="{Binding TemplateVisibility, Mode=OneWay}" />
+                <TextBlock
+                    Text="可用变量：{name}、{filename}、{ext}、{parent}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap"
-                    IsSpellCheckEnabled="False" />
-            </Expander>
-        </controls:ResponsiveColumnsPanel>
-    </StackPanel>
+                    Visibility="{Binding TemplateVisibility, Mode=OneWay}" />
+
+                <ComboBox
+                    Header="冲突策略"
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    ItemsSource="{Binding ConflictOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedConflict, Mode=TwoWay}" />
+                <TextBlock
+                    Text="冲突策略与设置页共用同一项；修改后会写回全局设置，任务队列按它决定覆盖/改名/跳过。"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </Expander>
+
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="导入结构" IsExpanded="False">
+            <StackPanel Spacing="8">
+                <TextBlock
+                    Text="{Binding StructureSummary, Mode=OneWay}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <ItemsRepeater ItemsSource="{Binding ImportedStructure, Mode=OneWay}">
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Padding="0,4" Spacing="2">
+                                <TextBlock
+                                    Text="{Binding RelativePath}"
+                                    Style="{ThemeResource BodyTextBlockStyle}"
+                                    TextTrimming="CharacterEllipsis"
+                                    ToolTipService.ToolTip="{Binding OutputPath}" />
+                                <TextBlock
+                                    Text="{Binding OutputPath}"
+                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextTrimming="CharacterEllipsis"
+                                    ToolTipService.ToolTip="{Binding OutputPath}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </StackPanel>
+        </Expander>
+
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="命令预览" IsExpanded="False">
+            <TextBox
+                Text="{Binding CommandPreview, Mode=OneWay}"
+                IsReadOnly="True"
+                AcceptsReturn="True"
+                TextWrapping="Wrap"
+                IsSpellCheckEnabled="False" />
+        </Expander>
+    </controls:ResponsiveColumnsPanel>
 </UserControl>

@@ -114,10 +114,7 @@ public sealed partial class InspectorPage : Page
                 ViewMode = PickerViewMode.List,
                 SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
             };
-            foreach (var extension in acceptedExtensions.OrderBy(extension => extension, StringComparer.OrdinalIgnoreCase))
-            {
-                picker.FileTypeFilter.Add($".{extension}");
-            }
+            picker.FileTypeFilter.Add("*");
 
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
 

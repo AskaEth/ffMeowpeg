@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FfMeowpeg.App.Controls.Inspector;
@@ -20,6 +21,7 @@ public sealed partial class InspectorPageViewModel : ObservableObject
     private const int MaxConcurrentInspections = 3;
 
     private readonly IFfprobeInspectionService inspectionService;
+    private readonly AudioCoverReader coverReader;
     private readonly DispatcherQueue dispatcher;
     private readonly SemaphoreSlim inspectionSlots = new(MaxConcurrentInspections, MaxConcurrentInspections);
     private readonly HashSet<string> knownPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -28,9 +30,13 @@ public sealed partial class InspectorPageViewModel : ObservableObject
     private int completedCount;
     private int failedCount;
 
-    public InspectorPageViewModel(IFfprobeInspectionService inspectionService, DispatcherQueue dispatcher)
+    public InspectorPageViewModel(
+        IFfprobeInspectionService inspectionService,
+        AudioCoverReader coverReader,
+        DispatcherQueue dispatcher)
     {
         this.inspectionService = inspectionService ?? throw new ArgumentNullException(nameof(inspectionService));
+        this.coverReader = coverReader ?? throw new ArgumentNullException(nameof(coverReader));
         this.dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
 
         Files.CollectionChanged += OnFilesChanged;
@@ -38,9 +44,9 @@ public sealed partial class InspectorPageViewModel : ObservableObject
 
     public string Title => "文件解析";
 
-    public string Subtitle => "批量导入文件或文件夹，查看容器、流、章节与原始 JSON；解析在后台进行，不转码。";
+    public string Subtitle => "查看容器、轨道、章节和原始 JSON";
 
-    public string IconGlyph => "\uE8A5";
+    public string IconGlyph => "\uE721";
 
     public ObservableCollection<InspectedFileViewModel> Files { get; } = [];
 
@@ -65,12 +71,6 @@ public sealed partial class InspectorPageViewModel : ObservableObject
                 : $"已解析 {finished} / {Files.Count}，失败 {failedCount}";
         }
     }
-
-    public string DropZoneTitle => HasFiles ? "继续添加文件" : "拖入媒体文件或文件夹";
-
-    public string DropZoneHint => HasFiles
-        ? "拖放更多文件或文件夹，或从本地选择。"
-        : "支持 ffprobe 能识别的任意格式；文件夹会递归扫描。";
 
     public Visibility EmptyStateVisibility => HasFiles ? Visibility.Collapsed : Visibility.Visible;
 
@@ -113,7 +113,7 @@ public sealed partial class InspectorPageViewModel : ObservableObject
                 continue;
             }
 
-            var row = new InspectedFileViewModel(path, dispatcher);
+            var row = new InspectedFileViewModel(path, dispatcher, coverReader);
             row.PropertyChanged += OnFilePropertyChanged;
             row.LaunchFailed += OnRowLaunchFailed;
             Files.Add(row);
@@ -163,6 +163,7 @@ public sealed partial class InspectorPageViewModel : ObservableObject
 
         foreach (var row in Files)
         {
+            row.IsExpanded = false;
             row.PropertyChanged -= OnFilePropertyChanged;
             row.LaunchFailed -= OnRowLaunchFailed;
         }
@@ -185,17 +186,23 @@ public sealed partial class InspectorPageViewModel : ObservableObject
 
     private async Task InspectRowAsync(InspectedFileViewModel row, CancellationToken cancellationToken)
     {
-        row.BeginInspection();
-
+        var queuedAt = Stopwatch.GetTimestamp();
         try
         {
             await inspectionSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var result = await inspectionService
-                    .InspectAsync(row.FullPath, cancellationToken)
-                    .ConfigureAwait(false);
-                dispatcher.TryEnqueue(() => ApplyResult(row, result));
+                // When a slot is free WaitAsync can complete inline. Move even the synchronous
+                // tool resolution and process startup off the UI thread.
+                await Task.Run(async () =>
+                {
+                    dispatcher.TryEnqueue(row.BeginInspection);
+                    var startedAt = Stopwatch.GetTimestamp();
+                    var result = await inspectionService.InspectAsync(row.FullPath, cancellationToken).ConfigureAwait(false);
+                    var probeTime = Stopwatch.GetElapsedTime(startedAt);
+                    var queueTime = Stopwatch.GetElapsedTime(queuedAt, startedAt);
+                    dispatcher.TryEnqueue(() => ApplyResult(row, result, queueTime, probeTime));
+                }, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -211,7 +218,11 @@ public sealed partial class InspectorPageViewModel : ObservableObject
         }
     }
 
-    private void ApplyResult(InspectedFileViewModel row, FileInspection result)
+    private void ApplyResult(
+        InspectedFileViewModel row,
+        FileInspection result,
+        TimeSpan queueTime,
+        TimeSpan probeTime)
     {
         if (!Files.Contains(row))
         {
@@ -227,7 +238,7 @@ public sealed partial class InspectorPageViewModel : ObservableObject
         }
         else
         {
-            row.Apply(result);
+            row.Apply(result, queueTime, probeTime);
             completedCount++;
         }
 
@@ -299,8 +310,6 @@ public sealed partial class InspectorPageViewModel : ObservableObject
         OnPropertyChanged(nameof(FileCountText));
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(EmptyStateVisibility));
-        OnPropertyChanged(nameof(DropZoneTitle));
-        OnPropertyChanged(nameof(DropZoneHint));
         ClearCommand.NotifyCanExecuteChanged();
     }
 }

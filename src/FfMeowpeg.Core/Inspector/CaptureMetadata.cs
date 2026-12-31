@@ -1,3 +1,5 @@
+using FfMeowpeg.Core.Contracts;
+
 namespace FfMeowpeg.Core.Inspector;
 
 /// <summary>
@@ -21,7 +23,8 @@ public sealed record CaptureMetadata(
     string? Software = null,
     string? ContainerEncoder = null,
     string? StreamEncoder = null,
-    string? Handler = null)
+    string? Handler = null,
+    string? Vendor = null)
 {
     public bool IsEmpty =>
         string.IsNullOrWhiteSpace(DeviceMake)
@@ -37,7 +40,8 @@ public sealed record CaptureMetadata(
         && string.IsNullOrWhiteSpace(Software)
         && string.IsNullOrWhiteSpace(ContainerEncoder)
         && string.IsNullOrWhiteSpace(StreamEncoder)
-        && string.IsNullOrWhiteSpace(Handler);
+        && string.IsNullOrWhiteSpace(Handler)
+        && string.IsNullOrWhiteSpace(Vendor);
 }
 
 /// <summary>
@@ -48,6 +52,16 @@ public sealed record CaptureMetadata(
 /// </summary>
 public static class CaptureMetadataReader
 {
+    private static readonly string[] EncoderTags =
+        ["encoder", "writing_library", "writing library", "encoded_library", "encoded library"];
+
+    private static readonly string[] CameraTagPrefixes =
+        ["com.apple.quicktime.camera.", "camera.", "Exif.Photo.", "Exif.Image.", "Exif.", "Exif:"];
+    private static readonly string[] CameraMakeTags =
+        ["make", "cameramake", "com.apple.quicktime.make", "com.android.manufacturer"];
+    private static readonly string[] CameraModelTags =
+        ["model", "cameramodel", "com.apple.quicktime.model", "com.android.model"];
+
     private static readonly HashSet<string> ExifImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".tif", ".tiff", ".png",
@@ -70,8 +84,8 @@ public static class CaptureMetadataReader
     }
 
     /// <summary>
-    /// Maps the ffprobe tags of an inspection, without reading the file. Values are returned verbatim
-    /// (trimmed) so an encoder string such as <c>Lavf60.16.100</c> is never parsed or normalized.
+    /// Maps file tags and the unambiguous visual source. A cover image is never treated as the
+    /// camera that recorded a video. With multiple videos, keep the track fields on their own tracks.
     /// </summary>
     public static CaptureMetadata FromTags(FileInspection inspection)
     {
@@ -79,25 +93,129 @@ public static class CaptureMetadataReader
 
         var formatTags = inspection.Format.Tags;
         var streams = inspection.Streams;
+        var videoCount = inspection.VideoStreamCount;
+        var stillImage = inspection.IsStillImageFile;
+        var source = videoCount == 1
+            ? streams.First(stream => stream.Kind == MediaStreamKind.Video)
+            : stillImage && inspection.ImageStreamCount == 1
+                ? streams.First(stream => stream.Kind == MediaStreamKind.Image)
+                : null;
+        var capture = videoCount > 0 || stillImage || streams.Count == 0
+            ? CameraFields(formatTags, source?.Tags)
+            : new CaptureMetadata(Software: FirstTag(formatTags, "software", "com.apple.quicktime.software"));
 
-        var containerEncoder = FirstTag(formatTags, "encoder");
-        var vendor = FirstTag(formatTags, "vendor");
-        var streamEncoders = DistinctStreamTag(streams, "encoder");
+        return capture with
+        {
+            ContainerEncoder = FirstTag(formatTags, "encoder", "encoding_tool", "writing_application", "writing application"),
+            StreamEncoder = DistinctStreamValues(streams, ReadStreamEncoder),
+            Handler = DistinctStreamValues(streams, stream => FirstTag(stream.Tags, "handler_name")),
+            Vendor = FirstTag(formatTags, "vendor"),
+        };
+    }
 
-        var streamEncoder = streamEncoders ?? (containerEncoder is not null ? vendor : null);
-        containerEncoder ??= streamEncoders is null ? vendor : null;
+    /// <summary>Camera fields recorded on one video stream, without file or sibling-track defaults.</summary>
+    public static CaptureMetadata FromVideoTags(InspectionStream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return stream.Kind == MediaStreamKind.Video ? CameraFields(stream.Tags) : new CaptureMetadata();
+    }
+
+    private static CaptureMetadata CameraFields(
+        IReadOnlyDictionary<string, string>? tags,
+        IReadOnlyDictionary<string, string>? sourceTags = null)
+    {
+        var primary = NormalizeCameraTags(tags);
+        var source = NormalizeCameraTags(sourceTags);
+
+        bool Conflicts(string[] names) =>
+            FirstTag(primary, names) is { } a && FirstTag(source, names) is { } b
+            && !string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        if (Conflicts(CameraMakeTags) || Conflicts(CameraModelTags))
+        {
+            source = null;
+        }
+
+        string? Tag(params string[] names) => FirstTag(primary, names) ?? FirstTag(source, names);
+
+        // Preserve recorded units and fractions. In particular, an APEX ApertureValue or
+        // ShutterSpeedValue cannot be used directly as an f-number or exposure duration.
+        var focal = Tag("focallength");
+        var equivalent = Tag("focallengthin35mmfilm", "focallengthin35mmformat",
+            "focallength.35mmequivalent");
+        if (equivalent is not null)
+        {
+            focal = focal is null ? $"35 mm 等效 {equivalent}" : $"{focal}（35 mm 等效 {equivalent}）";
+        }
 
         return new CaptureMetadata(
-            DeviceMake: FirstTag(formatTags, "make", "com.apple.quicktime.make", "com.android.manufacturer")
-                ?? FirstStreamTag(streams, "make", "com.apple.quicktime.make", "com.android.manufacturer"),
-            DeviceModel: FirstTag(formatTags, "model", "com.apple.quicktime.model", "com.android.model")
-                ?? FirstStreamTag(streams, "model", "com.apple.quicktime.model", "com.android.model"),
-            CapturedAt: FirstTag(formatTags, "creation_time", "com.apple.quicktime.creationdate")
-                ?? FirstStreamTag(streams, "creation_time"),
-            Software: FirstTag(formatTags, "software", "com.apple.quicktime.software"),
-            ContainerEncoder: containerEncoder,
-            StreamEncoder: streamEncoder,
-            Handler: DistinctStreamTag(streams, "handler_name"));
+            DeviceMake: Tag(CameraMakeTags),
+            DeviceModel: Tag(CameraModelTags),
+            Lens: Tag("lensmodel", "lens"),
+            Iso: Tag("iso", "isospeedratings", "isospeed", "photographicsensitivity"),
+            Aperture: Tag("fnumber", "aperture"),
+            ShutterSpeed: Tag("exposuretime", "shutterspeed"),
+            ExposureBias: Tag("exposurebiasvalue", "exposurebias", "exposurecompensation"),
+            FocalLength: focal,
+            CapturedAt: Tag("datetimeoriginal", "com.apple.quicktime.creationdate", "cameradatetime")
+                ?? Tag("creationtime"),
+            Location: Tag("com.apple.quicktime.location.ISO6709", "location", "locationeng", "com.apple.quicktime.location.name"),
+            Software: Tag("software", "com.apple.quicktime.software"));
+    }
+
+    // Match spelling variants such as FNumber, f_number and F-Number. Strip only known
+    // camera namespaces so unrelated fields that end in "model" cannot be mistaken for a camera.
+    private static Dictionary<string, string>? NormalizeCameraTags(IReadOnlyDictionary<string, string>? tags)
+    {
+        if (tags is null)
+        {
+            return null;
+        }
+
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, raw) in tags)
+        {
+            if (Clean(raw) is not { } value || value.Equals("N/A", StringComparison.OrdinalIgnoreCase)
+                || value.Equals("unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var name = key;
+            foreach (var prefix in CameraTagPrefixes)
+            {
+                if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    name = name[prefix.Length..];
+                    break;
+                }
+            }
+
+            result.TryAdd(name.Replace("_", "").Replace("-", "").Replace(" ", ""), value);
+        }
+
+        return result;
+    }
+
+    // A codec name (e.g. hevc) identifies a format. Only explicit tags on this particular stream
+    // can identify its encoder. A remuxer can also leave a Lavf muxer tag on a copied stream.
+    internal static string? ReadStreamEncoder(InspectionStream stream)
+    {
+        if (stream.Tags is { } tags)
+        {
+            foreach (var name in EncoderTags)
+            {
+                if (tags.TryGetValue(name, out var raw) && Clean(raw) is { } value
+                    && !value.Equals("unknown", StringComparison.OrdinalIgnoreCase)
+                    && !value.Equals("N/A", StringComparison.OrdinalIgnoreCase)
+                    && !value.StartsWith("Lavf", StringComparison.OrdinalIgnoreCase))
+                {
+                    return value;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static CaptureMetadata Merge(ExifMetadata? exif, CaptureMetadata tags)
@@ -121,7 +239,8 @@ public static class CaptureMetadataReader
             Software: exif.Software ?? tags.Software,
             ContainerEncoder: tags.ContainerEncoder,
             StreamEncoder: tags.StreamEncoder,
-            Handler: tags.Handler);
+            Handler: tags.Handler,
+            Vendor: tags.Vendor);
     }
 
     private static bool HasExifExtension(string path)
@@ -156,41 +275,13 @@ public static class CaptureMetadataReader
         return null;
     }
 
-    private static string? FirstStreamTag(
+    private static string? DistinctStreamValues(
         IReadOnlyList<InspectionStream> streams,
-        params string[] names)
+        Func<InspectionStream, string?> read)
     {
-        foreach (var stream in streams)
-        {
-            foreach (var name in names)
-            {
-                if (stream.Tags is not null
-                    && stream.Tags.TryGetValue(name, out var value)
-                    && Clean(value) is { } clean)
-                {
-                    return clean;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static string? DistinctStreamTag(IReadOnlyList<InspectionStream> streams, string name)
-    {
-        var values = new List<string>();
-        foreach (var stream in streams)
-        {
-            if (stream.Tags is not null
-                && stream.Tags.TryGetValue(name, out var value)
-                && Clean(value) is { } clean
-                && !values.Contains(clean, StringComparer.Ordinal))
-            {
-                values.Add(clean);
-            }
-        }
-
-        return values.Count == 0 ? null : string.Join("；", values);
+        var values = streams.Select(read).OfType<string>().Distinct(StringComparer.Ordinal);
+        var combined = string.Join("；", values);
+        return combined.Length == 0 ? null : combined;
     }
 
     private static string? Clean(string? value)

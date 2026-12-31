@@ -21,30 +21,24 @@
                 Orientation="Horizontal"
                 Spacing="8"
                 VerticalAlignment="Center">
-                <FontIcon
-                    Glyph="&#xE71D;"
-                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock
-                    Text="ffMeowpeg"
-                    Style="{ThemeResource BodyStrongTextBlockStyle}"
-                    VerticalAlignment="Center" />
-                <TextBlock
-                    Text="预览版"
-                    Style="{ThemeResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    VerticalAlignment="Center" />
+                <Image Width="24" Height="24" Source="ms-appx:///Assets/Branding/app-64.png" />
+                <TextBlock Text="ffMeowpeg" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
 
         <NavigationView
             x:Name="Navigation"
             Grid.Row="1"
-            PaneDisplayMode="Left"
-            OpenPaneLength="280"
+            PaneDisplayMode="Auto"
+            ExpandedModeThresholdWidth="1180"
+            CompactModeThresholdWidth="680"
+            CompactPaneLength="52"
+            OpenPaneLength="192"
             IsBackButtonVisible="Collapsed"
             IsBackEnabled="False"
             IsSettingsVisible="True"
             IsTitleBarAutoPaddingEnabled="False"
+            ItemInvoked="OnNavigationItemInvoked"
             SelectionChanged="OnNavigationSelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="视频" Tag="video">
@@ -62,27 +56,23 @@
                         <FontIcon Glyph="&#xEB9F;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="其他" Tag="other">
+                <NavigationViewItem Content="字幕" Tag="subtitle" ToolTipService.ToolTip="字幕转换、校时与合并">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE7C3;" />
+                        <FontIcon Glyph="&#xE7F0;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="文件解析" Tag="inspector">
+                <NavigationViewItemSeparator />
+                <NavigationViewItem Content="工具箱" Tag="toolbox" ToolTipService.ToolTip="多媒体工具箱">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8A5;" />
+                        <FontIcon Glyph="&#xE71D;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="文件解析" Tag="inspector" ToolTipService.ToolTip="文件解析">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE721;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
-
-            <NavigationView.PaneFooter>
-                <StackPanel Padding="16,8" Spacing="4">
-                    <TextBlock Text="外壳预览" Style="{ThemeResource CaptionTextBlockStyle}" />
-                    <TextBlock
-                        Text="Fluent · WinUI 3"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-            </NavigationView.PaneFooter>
 
             <Frame x:Name="ContentFrame" />
         </NavigationView>

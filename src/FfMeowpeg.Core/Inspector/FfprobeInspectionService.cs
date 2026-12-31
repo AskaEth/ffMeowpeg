@@ -112,7 +112,7 @@ public sealed class FfprobeInspectionService : IFfprobeInspectionService
         FileInspection inspection;
         try
         {
-            inspection = InspectionParser.Parse(result.StandardOutput, path);
+            inspection = InspectionParser.Parse(result.StandardOutput, path) with { ProbeDuration = result.Duration };
         }
         catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException)
         {

@@ -22,7 +22,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", Input,
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "libx265", "-preset", "slow", "-crf", "23",
                 "-pix_fmt", "yuv420p10le", "-profile:v", "main10",
                 "-x265-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:log-level=error",
@@ -55,7 +55,7 @@ public sealed class VideoJobBuilderTests
             .Where(item => item.value == "-map")
             .Select(item => withData[item.index + 1])
             .ToArray();
-        Assert.Equal(new[] { "0:v:0", "0:a:0?" }, mapTargets);
+        Assert.Equal(new[] { "0:V:0", "0:a:0?" }, mapTargets);
         Assert.Equal(plain, withData);
     }
 
@@ -82,7 +82,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", Input,
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "hevc_nvenc", "-preset", "p6",
                 "-rc", "vbr", "-b:v", "0", "-cq", "24", "-multipass", "fullres",
                 "-tune", "hq", "-spatial-aq", "1",
@@ -142,7 +142,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mkv",
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "libx265", "-preset", "faster", "-crf", "26",
                 "-pix_fmt", "yuv420p",
                 "-x265-params", "log-level=error",
@@ -196,7 +196,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mov",
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "libx264", "-preset", "medium", "-crf", "20",
                 "-pix_fmt", "yuv420p",
                 "-c:a", "copy",
@@ -223,7 +223,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mp4",
-                "-map", "0:v:0",
+                "-map", "0:V:0",
                 "-c:v", "libx265", "-preset", "medium", "-crf", "24",
                 "-pix_fmt", "yuv420p",
                 "-x265-params", "log-level=error",
@@ -256,7 +256,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mkv",
-                "-map", "0:v:0",
+                "-map", "0:V:0",
                 "-c:v", "libsvtav1", "-preset", "8", "-crf", "32",
                 "-pix_fmt", "yuv420p10le",
                 "-an",
@@ -283,7 +283,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mov",
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0",
                 "-pix_fmt", "yuv422p10le",
                 "-c:a", "copy",
@@ -312,7 +312,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mov",
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "dnxhd", "-profile:v", "dnxhr_hqx",
                 "-pix_fmt", "yuv422p10le",
                 "-c:a", "copy",
@@ -342,7 +342,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mkv",
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "libvpx-vp9", "-crf", "31", "-b:v", "0", "-row-mt", "1", "-cpu-used", "2",
                 "-pix_fmt", "yuv420p10le", "-profile:v", "2",
                 "-c:a", "libopus", "-b:a", "192k",
@@ -370,7 +370,7 @@ public sealed class VideoJobBuilderTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", @"D:\in.mkv",
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "ffv1", "-level", "3",
                 "-pix_fmt", "yuv420p",
                 "-c:a", "copy",
@@ -450,7 +450,7 @@ public sealed class VideoJobBuilderTests
             Assert.Contains("-progress", arguments);
             Assert.Contains("pipe:1", arguments);
             Assert.Contains("-map", arguments);
-            Assert.Contains("0:v:0", arguments);
+            Assert.Contains("0:V:0", arguments);
         }
     }
 

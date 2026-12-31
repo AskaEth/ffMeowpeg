@@ -1,3 +1,4 @@
+using System.Globalization;
 using FfMeowpeg.Core.Contracts;
 
 namespace FfMeowpeg.Core.Inspector;
@@ -68,6 +69,83 @@ public static class InspectionDisplay
     {
         ArgumentNullException.ThrowIfNull(stream);
         return stream.Kind != MediaStreamKind.Image && stream.FrameRate is > 0;
+    }
+
+    /// <summary>Show missing encoder metadata explicitly for video, audio and image tracks.</summary>
+    public static string? EncoderForDisplay(InspectionStream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return CaptureMetadataReader.ReadStreamEncoder(stream)
+            ?? (stream.Kind is MediaStreamKind.Video or MediaStreamKind.Audio or MediaStreamKind.Image ? "未记录" : null);
+    }
+
+    /// <summary>Only reports signalling present on the stream. No frame scan or image decoding.</summary>
+    public static IReadOnlyDictionary<string, string> HdrFields(InspectionStream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        var fields = new Dictionary<string, string>();
+        if (stream.Kind is not (MediaStreamKind.Video or MediaStreamKind.Image))
+        {
+            return fields;
+        }
+
+        if (stream.HdrFormat is { } format)
+        {
+            fields["HDR"] = format;
+        }
+
+        foreach (var item in stream.SideData ?? [])
+        {
+            var properties = item.Properties;
+            if (item.Type.Equals("Mastering display metadata", StringComparison.OrdinalIgnoreCase))
+            {
+                AddLuminance(fields, "母版最低亮度", properties.GetValueOrDefault("min_luminance"), allowZero: true);
+                AddLuminance(fields, "母版最高亮度", properties.GetValueOrDefault("max_luminance"));
+            }
+            else if (item.Type.Equals("Content light level metadata", StringComparison.OrdinalIgnoreCase))
+            {
+                AddLuminance(fields, "MaxCLL", properties.GetValueOrDefault("max_content"));
+                AddLuminance(fields, "MaxFALL", properties.GetValueOrDefault("max_average"));
+            }
+            else if (item.Type.Equals("DOVI configuration record", StringComparison.OrdinalIgnoreCase))
+            {
+                if (byte.TryParse(properties.GetValueOrDefault("dv_profile"), out var profile))
+                {
+                    fields["杜比视界档次"] = $"Profile {profile}";
+                }
+
+                if (byte.TryParse(properties.GetValueOrDefault("dv_level"), out var level))
+                {
+                    fields["杜比视界级别"] = $"Level {level}";
+                }
+            }
+        }
+
+        return fields;
+    }
+
+    // ffprobe emits mastering luminance as a rational and MaxCLL / MaxFALL as integers.
+    private static void AddLuminance(Dictionary<string, string> fields, string label, string? raw, bool allowZero = false)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        var parts = raw.Split('/', 2);
+        var denominator = 1d;
+        if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var numerator)
+            || (parts.Length == 2 && !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out denominator))
+            || denominator <= 0 || !double.IsFinite(denominator))
+        {
+            return;
+        }
+
+        var value = numerator / denominator;
+        if (double.IsFinite(value) && (value > 0 || (value == 0 && allowZero)))
+        {
+            fields[label] = value.ToString("0.######", CultureInfo.InvariantCulture) + " cd/m²";
+        }
     }
 
     /// <summary>A still image stream has no stream bit rate worth showing.</summary>

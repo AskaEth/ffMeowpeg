@@ -171,17 +171,15 @@ public static class InspectionParser
         var sideData = ReadSideData(stream);
         var colorTransfer = NullIfUnknown(GetString(stream, "color_transfer"));
         var colorPrimaries = NullIfUnknown(GetString(stream, "color_primaries"));
-        var hdrFormat = ResolveHdrFormat(colorTransfer, colorPrimaries, codecTag, sideData);
         var duration = ParseDuration(GetString(stream, "duration"));
+        var kind = MapKind(GetString(stream, "codec_type"), stream, formatName, path, duration ?? formatDuration);
+        var hdrFormat = kind is MediaStreamKind.Video or MediaStreamKind.Image
+            ? ResolveHdrFormat(colorTransfer, codecTag, sideData)
+            : null;
 
         return new InspectionStream(
             Index: GetInt32(stream, "index") ?? 0,
-            Kind: MapKind(
-                GetString(stream, "codec_type"),
-                stream,
-                formatName,
-                path,
-                duration ?? formatDuration),
+            Kind: kind,
             CodecName: GetString(stream, "codec_name") ?? "unknown",
             CodecLongName: GetString(stream, "codec_long_name"),
             Profile: GetString(stream, "profile"),
@@ -447,41 +445,33 @@ public static class InspectionParser
 
     private static string? ResolveHdrFormat(
         string? colorTransfer,
-        string? colorPrimaries,
         string? codecTag,
         IReadOnlyList<InspectionSideData>? sideData)
     {
-        if (sideData is not null
-            && sideData.Any(item => item.Type.Contains("DOVI", StringComparison.OrdinalIgnoreCase)
-                || item.Type.Contains("Dolby Vision", StringComparison.OrdinalIgnoreCase)))
+        var dolbyVision = codecTag?.ToLowerInvariant() is "dvhe" or "dvh1" or "dvav" or "dva1" or "dav1"
+            || sideData?.Any(item => item.Type.Contains("DOVI", StringComparison.OrdinalIgnoreCase)
+                || item.Type.Contains("Dolby Vision", StringComparison.OrdinalIgnoreCase)) == true;
+        var hdr10Plus = sideData?.Any(item => item.Type.Contains("HDR10+", StringComparison.OrdinalIgnoreCase)
+            || item.Type.Contains("2094-40", StringComparison.OrdinalIgnoreCase)) == true;
+        if (dolbyVision)
         {
-            return "Dolby Vision";
+            return hdr10Plus ? "Dolby Vision / HDR10+" : "Dolby Vision";
         }
 
-        if (codecTag is not null
-            && (codecTag.StartsWith("dvh", StringComparison.OrdinalIgnoreCase)
-                || codecTag.StartsWith("dav1", StringComparison.OrdinalIgnoreCase)))
+        if (hdr10Plus)
         {
-            return "Dolby Vision";
+            return "HDR10+";
         }
 
+        // Wide primaries and mastering metadata alone do not establish the transfer function.
+        // A PQ signal by itself does not establish compliance with the HDR10 profile either.
         return colorTransfer?.ToLowerInvariant() switch
         {
-            "smpte2084" => "HDR10 (PQ)",
+            "smpte2084" => "PQ",
             "arib-std-b67" => "HLG",
-            "smpte428" or "smpte431" or "smpte432" => "HDR (WCG)",
-            "bt2020-10" or "bt2020-12" when IsBt2020(colorPrimaries) => "HDR (BT.2020)",
-            "linear" when IsBt2020(colorPrimaries) => "HDR (BT.2020)",
-            _ => HasHdrSideData(sideData) && IsBt2020(colorPrimaries) ? "HDR (BT.2020)" : null,
+            _ => null,
         };
     }
-
-    private static bool IsBt2020(string? colorPrimaries) =>
-        string.Equals(colorPrimaries, "bt2020", StringComparison.OrdinalIgnoreCase);
-
-    private static bool HasHdrSideData(IReadOnlyList<InspectionSideData>? sideData) =>
-        sideData?.Any(item => item.Type.Contains("Mastering display", StringComparison.OrdinalIgnoreCase)
-            || item.Type.Contains("Content light level", StringComparison.OrdinalIgnoreCase)) == true;
 
     private static int? ReadRotation(
         IReadOnlyDictionary<string, string>? tags,

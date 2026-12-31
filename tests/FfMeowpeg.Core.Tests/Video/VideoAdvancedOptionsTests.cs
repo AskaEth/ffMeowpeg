@@ -45,7 +45,7 @@ public sealed class VideoAdvancedOptionsTests
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-progress", "pipe:1", "-nostats", "-stats_period", "0.5",
                 "-i", Input,
-                "-map", "0:v:0", "-map", "0:a:0?",
+                "-map", "0:V:0", "-map", "0:a:0?",
                 "-c:v", "libx265", "-preset", "medium", "-crf", "24",
                 "-pix_fmt", "yuv420p",
                 "-x265-params", "psy-rd=1.5:aq-mode=3:rc-lookahead=40:log-level=error",

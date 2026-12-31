@@ -25,6 +25,48 @@ public sealed class InspectionDisplayTests
     }
 
     [Fact]
+    public void EncoderForDisplay_SeparatesTrackEncoderFromCodecAndMuxer()
+    {
+        var file = InspectionParser.Parse(InspectionSamples.TenBitHdrVideo, "sample.mp4");
+        var stream = Assert.Single(file.Streams);
+
+        Assert.Equal("hevc", stream.CodecName);
+        Assert.Equal("Lavc62.28.101 libx265", InspectionDisplay.EncoderForDisplay(stream));
+        Assert.Equal("Lavf62.12.101", CaptureMetadataReader.FromTags(file).ContainerEncoder);
+    }
+
+    [Fact]
+    public void EncoderForDisplay_UsesOnlyTagsOnEachTrack()
+    {
+        var file = InspectionParser.Parse(
+            """
+            {
+              "streams": [
+                { "index": 0, "codec_type": "video", "codec_name": "hevc",
+                  "tags": { "ENCODER": " Lavc63.24.100 hevc_nvenc ", "writing_library": "other" } },
+                { "index": 1, "codec_type": "video", "codec_name": "hevc", "tags": { "handler_name": "VideoHandler" } },
+                { "index": 2, "codec_type": "audio", "codec_name": "opus",
+                  "tags": { "encoder": "N/A", "WRITING_LIBRARY": "libopus 1.5.2" } },
+                { "index": 3, "codec_type": "video", "codec_name": "mjpeg", "disposition": { "attached_pic": 1 },
+                  "tags": { "encoder": "unknown", "Encoded Library": "libjpeg-turbo" } },
+                { "index": 4, "codec_type": "audio", "codec_name": "flac", "tags": { "encoder": "Lavf62.12.101" } },
+                { "index": 5, "codec_type": "subtitle", "codec_name": "subrip" },
+                { "index": 6, "codec_type": "subtitle", "codec_name": "ass", "tags": { "encoder": "Lavc62 ass" } }
+              ],
+              "format": { "format_name": "matroska,webm", "tags": { "encoder": "Lavf62.12.101", "vendor": "example" } }
+            }
+            """,
+            "tracks.mkv");
+
+        Assert.Equal(MediaStreamKind.Image, file.Streams[3].Kind);
+        Assert.Equal(
+            new string?[] { "Lavc63.24.100 hevc_nvenc", "未记录", "libopus 1.5.2", "libjpeg-turbo", "未记录", null, "Lavc62 ass" },
+            file.Streams.Select(InspectionDisplay.EncoderForDisplay));
+        Assert.Equal("未记录", InspectionDisplay.EncoderForDisplay(
+            Assert.Single(InspectionParser.Parse(InspectionSamples.ImagePng, "still.png").Streams)));
+    }
+
+    [Fact]
     public void StillImages_HideContainerDurationAndBitRate()
     {
         var jpeg = InspectionParser.Parse(InspectionSamples.ImageJpeg, "still.jpg");

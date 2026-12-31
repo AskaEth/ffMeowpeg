@@ -1,4 +1,5 @@
 using FfMeowpeg.Core.Contracts;
+using FfMeowpeg.Core.Media;
 using FfMeowpeg.Core.Tests.SmokeSupport;
 using FfMeowpeg.Core.Video;
 using Xunit.Abstractions;
@@ -19,9 +20,71 @@ public sealed class VideoSmokeTests : SmokeTestBase
     {
     }
 
+    [SmokeFact]
+    public async Task Compression_EncodesPortraitLandscapeAndSmallInputsWithAudio()
+    {
+        var probe = new VideoMediaProbe(SmokeTools.Runner, Tools.FfprobePath);
+        var settings = new VideoSettings
+        {
+            Encoder = VideoEncoder.LibX264,
+            TargetSizeMb = 1,
+            MaxLongEdge = 160,
+            Audio = VideoAudioMode.Aac128,
+        };
+
+        foreach (var (size, width, height) in new[] { ("320x240", 160, 120), ("240x320", 120, 160), ("128x96", 128, 96) })
+        {
+            var input = WorkspacePath($"clip-{size}.mp4");
+            var output = WorkspacePath($"compressed-{size}.mp4");
+            RunFfmpegOk($"generate-{size}", ["-v", "error", "-f", "lavfi", "-i", $"testsrc2=size={size}:rate=10",
+                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1", "-c:v", "libx264", "-c:a", "aac", input]);
+            var source = await probe.ProbeAsync(input);
+            RunFfmpegOk($"compress-{size}", VideoJobBuilder.Build(input, output, settings, source));
+            var result = await probe.ProbeAsync(output);
+            var stream = Assert.Single(result.Streams!, item => item.Kind == MediaStreamKind.Video);
+            Assert.Equal("h264", stream.CodecName);
+            Assert.Equal(width, stream.Width);
+            Assert.Equal(height, stream.Height);
+            Assert.Contains(result.Streams!, item => item.Kind == MediaStreamKind.Audio && item.CodecName == "aac");
+        }
+    }
+
+    [SmokeFact]
+    public async Task Import_UnlistedContainerAndExtensionlessFiles_TranscodeByStream()
+    {
+        var probe = new VideoMediaProbe(SmokeTools.Runner, Tools.FfprobePath);
+        var source = WorkspacePath("采集素材.nut");
+        RunFfmpegOk("generate-nut", ["-v", "error", "-i", Sources.Video(), "-map", "0:V:0", "-c", "copy", source]);
+
+        foreach (var name in new[] { "采集素材.nut", "renamed.camera", "no-extension" })
+        {
+            var path = WorkspacePath(name);
+            if (path != source)
+            {
+                File.Copy(source, path);
+            }
+
+            Assert.True(VideoInputPolicy.ShouldProbe(path, fromFolder: true));
+            var info = await probe.ProbeAsync(path);
+            Assert.Contains(info.Streams!, stream => stream.Kind == MediaStreamKind.Video);
+            var output = path + ".mp4";
+            var settings = new VideoSettings
+            {
+                Encoder = VideoEncoder.LibX264,
+                BitDepth = VideoBitDepthMode.Eight,
+                Container = VideoContainer.Mp4,
+                Audio = VideoAudioMode.Remove,
+            };
+
+            RunFfmpegOk("encode-" + name, VideoJobBuilder.Build(path, output, settings, info));
+            var encoded = await probe.ProbeAsync(output);
+            Assert.Equal("h264", Assert.Single(encoded.Streams!).CodecName);
+        }
+    }
+
     /// <summary>
     /// The Sony case: the source carries a <c>tmcd</c> data stream that <c>-map 0</c> makes the MP4 muxer
-    /// reject, so the explicit <c>-map 0:v:0 -map 0:a:0?</c> has to drop it and still produce hvc1 HEVC.
+    /// reject, so the explicit <c>-map 0:V:0 -map 0:a:0?</c> has to drop it and still produce hvc1 HEVC.
     /// </summary>
     [SmokeFact]
     public void X265_SonyTimecodeSource_DropsTimecodeAndWritesHvc1Hevc()

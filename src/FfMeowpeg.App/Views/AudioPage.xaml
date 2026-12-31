@@ -7,7 +7,7 @@
     xmlns:controls="using:FfMeowpeg.App.Controls"
     NavigationCacheMode="Required">
 
-    <Grid RowSpacing="8">
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -28,7 +28,7 @@
             HorizontalScrollBarVisibility="Disabled"
             VerticalScrollBarVisibility="Auto">
             <controls:MediaWorkspace
-                MinHeight="520"
+                MinHeight="408"
                 Height="{Binding ViewportHeight, ElementName=PageScroll}">
                 <controls:MediaWorkspace.ParameterContent>
                     <audio:AudioParametersPanel />

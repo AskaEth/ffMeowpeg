@@ -5,13 +5,52 @@ using Xunit.Abstractions;
 
 namespace FfMeowpeg.Core.Tests.Smoke;
 
-/// <summary>Real audio jobs: segment split, two-pass loudness and audio extraction.</summary>
+/// <summary>Real audio jobs: lossless conversion, segment split, two-pass loudness and audio extraction.</summary>
 [Collection(SmokeCollection.Name)]
 public sealed class AudioSmokeTests : SmokeTestBase
 {
     public AudioSmokeTests(ITestOutputHelper output)
         : base(output)
     {
+    }
+
+    [SmokeTheory]
+    [InlineData(16, 44100, 1)]
+    [InlineData(24, 96000, 2)]
+    public void Flac_DefaultConversionPreservesEveryPcmSample(int bits, int rate, int channels)
+    {
+        var format = $"s{bits}le";
+        var raw = WorkspacePath("source.pcm");
+        var source = WorkspacePath("source.wav");
+        var output = WorkspacePath("lossless.flac");
+        var decoded = WorkspacePath("decoded.pcm");
+
+        // Deterministic noise with a nonzero low byte detects even a 24→16→24 bit conversion.
+        var samples = new byte[2048 * channels * (bits / 8)];
+        new Random(42).NextBytes(samples);
+        samples[0] |= 1;
+        File.WriteAllBytes(raw, samples);
+        RunFfmpegOk("wrap-pcm", [
+            "-v", "error", "-f", format, "-ar", rate.ToString(CultureInfo.InvariantCulture),
+            "-ac", channels.ToString(CultureInfo.InvariantCulture), "-i", raw, "-c:a", "copy", source,
+        ]);
+
+        var plan = new AudioJobBuilder().BuildConversion(source, output, new AudioSettings { Format = AudioFormat.Flac });
+        foreach (var option in new[] { "-b:a", "-q:a", "-ar", "-ac", "-af", "-filter_complex" })
+        {
+            Assert.DoesNotContain(option, plan.Arguments);
+        }
+
+        RunFfmpegOk("encode-flac", plan.Arguments);
+        using var document = ProbeJson("probe-flac", output, "stream=codec_type,codec_name,sample_rate,channels,bits_per_raw_sample");
+        var audio = FfprobeJson.RequireStream(document, "audio");
+        Assert.Equal("flac", FfprobeJson.Text(audio, "codec_name"));
+        Assert.Equal(rate, RequireNumber(audio, "sample_rate"));
+        Assert.Equal(channels, RequireNumber(audio, "channels"));
+        Assert.Equal(bits, RequireNumber(audio, "bits_per_raw_sample"));
+
+        RunFfmpegOk("decode-flac", ["-v", "error", "-i", output, "-f", format, decoded]);
+        Assert.Equal(samples, File.ReadAllBytes(decoded));
     }
 
     /// <summary>

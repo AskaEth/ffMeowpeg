@@ -23,16 +23,18 @@ public enum InspectorFileState
 public sealed partial class InspectedFileViewModel : ObservableObject
 {
     private FileInspection? inspection;
+    private string? timing;
     private readonly DispatcherQueue dispatcher;
+    private readonly AudioCoverReader coverReader;
 
-    public InspectedFileViewModel(string path, DispatcherQueue dispatcher)
+    public InspectedFileViewModel(string path, DispatcherQueue dispatcher, AudioCoverReader coverReader)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         this.dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        this.coverReader = coverReader ?? throw new ArgumentNullException(nameof(coverReader));
         FullPath = path;
         FileName = Path.GetFileName(path);
-        sizeText = InspectorFormatting.FormatSize(TryGetFileSize(path));
     }
 
     public string FullPath { get; }
@@ -65,13 +67,20 @@ public sealed partial class InspectedFileViewModel : ObservableObject
     private string errorMessage = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoadingVisibility))]
     private InspectorFileState state = InspectorFileState.Pending;
+
+    public Visibility LoadingVisibility => State is InspectorFileState.Pending or InspectorFileState.Inspecting
+        ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     private bool isExpanded;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContentVisibility))]
     private InspectionDetailViewModel? detail;
+
+    public Visibility ContentVisibility => Detail is null ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>Full <c>probe-</c> log written for a failure, when one exists.</summary>
     [ObservableProperty]
@@ -91,15 +100,15 @@ public sealed partial class InspectedFileViewModel : ObservableObject
     /// <summary>Raised when a shell action cannot start, so the page can show one InfoBar for the reason.</summary>
     public event EventHandler<InspectorLaunchFailureEventArgs>? LaunchFailed;
 
-    public bool CanOpenFile => InspectorShellLauncher.FileExists(FullPath);
+    // Shell checks can block on a network share. Perform them only on explicit activation,
+    // never in CanExecute while the list is binding or scrolling.
+    [RelayCommand]
+    private async Task OpenWithDefaultAppAsync() =>
+        ReportLaunchResult(await Task.Run(() => InspectorShellLauncher.OpenWithDefaultApp(FullPath)));
 
-    [RelayCommand(CanExecute = nameof(CanOpenFile))]
-    private void OpenWithDefaultApp() =>
-        ReportLaunchResult(InspectorShellLauncher.OpenWithDefaultApp(FullPath));
-
-    [RelayCommand(CanExecute = nameof(CanOpenFile))]
-    private void OpenContainingFolder() =>
-        ReportLaunchResult(InspectorShellLauncher.OpenContainingFolder(FullPath));
+    [RelayCommand]
+    private async Task OpenContainingFolderAsync() =>
+        ReportLaunchResult(await Task.Run(() => InspectorShellLauncher.OpenContainingFolder(FullPath)));
 
     private void ReportLaunchResult(string? reason)
     {
@@ -117,10 +126,12 @@ public sealed partial class InspectedFileViewModel : ObservableObject
 
     public string ChevronGlyph => IsExpanded ? "\uE70E" : "\uE70D";
 
-    public string? StatusToolTip =>
-        State == InspectorFileState.Failed && !string.IsNullOrWhiteSpace(ErrorMessage)
-            ? ErrorMessage
-            : null;
+    public string? StatusToolTip => State switch
+    {
+        InspectorFileState.Completed => timing,
+        InspectorFileState.Failed when !string.IsNullOrWhiteSpace(ErrorMessage) => ErrorMessage,
+        _ => null,
+    };
 
     public void BeginInspection()
     {
@@ -128,20 +139,23 @@ public sealed partial class InspectedFileViewModel : ObservableObject
         StatusText = "解析中…";
     }
 
-    public void Apply(FileInspection result)
+    public void Apply(FileInspection result, TimeSpan queueTime, TimeSpan probeTime)
     {
         ArgumentNullException.ThrowIfNull(result);
 
         inspection = result;
-        ContainerText = DescribeContainer(result.Format);
+        ContainerText = InspectorFormatting.DescribeContainer(result.Format);
         DurationText = result.IsStillImageFile
             ? InspectorFormatting.FormatDuration(null)
-            : InspectorFormatting.FormatDuration(ResolveDuration(result));
+            : InspectorFormatting.FormatDuration(InspectorFormatting.ResolveDuration(result));
         ResolutionText = DescribeResolution(result.Streams);
         CodecText = DescribeCodecs(result.Streams);
         BitRateText = InspectorFormatting.FormatBitRate(InspectionDisplay.BitRateForDisplay(result));
-        SizeText = InspectorFormatting.FormatSize(result.Format.SizeBytes ?? TryGetFileSize(FullPath));
+        SizeText = InspectorFormatting.FormatSize(result.Format.SizeBytes);
 
+        timing = result.ProbeDuration is { } external && external <= probeTime
+            ? $"排队 {FormatElapsed(queueTime)} · FFprobe {FormatElapsed(external)} · 其他处理 {FormatElapsed(probeTime - external)}"
+            : $"排队 {FormatElapsed(queueTime)} · 探测 {FormatElapsed(probeTime)}";
         State = InspectorFileState.Completed;
         StatusText = result.Diagnostics.Count == 0 ? "已解析" : "已解析（有诊断）";
         ErrorMessage = string.Empty;
@@ -173,12 +187,12 @@ public sealed partial class InspectedFileViewModel : ObservableObject
 
         inspection = result;
         Detail = null;
-        ContainerText = DescribeContainer(result.Format);
+        ContainerText = InspectorFormatting.DescribeContainer(result.Format);
         DurationText = InspectorFormatting.FormatDuration(null);
         ResolutionText = "—";
         CodecText = "—";
         BitRateText = InspectorFormatting.FormatBitRate(null);
-        SizeText = InspectorFormatting.FormatSize(result.Format.SizeBytes ?? TryGetFileSize(FullPath));
+        SizeText = InspectorFormatting.FormatSize(result.Format.SizeBytes);
         ErrorMessage = string.IsNullOrWhiteSpace(message) ? "解析失败，没有可用的诊断信息。" : message;
         LogPath = null;
         State = InspectorFileState.Failed;
@@ -198,6 +212,10 @@ public sealed partial class InspectedFileViewModel : ObservableObject
         {
             EnsureDetail();
         }
+        else
+        {
+            Detail?.CancelCoverLoad();
+        }
     }
 
     partial void OnStateChanged(InspectorFileState value)
@@ -208,42 +226,11 @@ public sealed partial class InspectedFileViewModel : ObservableObject
 
     private void EnsureDetail()
     {
-        if (Detail is null && inspection is not null)
+        if (inspection is not null)
         {
-            Detail = new InspectionDetailViewModel(inspection, dispatcher);
+            Detail ??= new InspectionDetailViewModel(inspection, dispatcher);
+            _ = Detail.LoadCoverAsync(inspection, coverReader);
         }
-    }
-
-    private static string DescribeContainer(InspectionFormat format)
-    {
-        if (format.FormatLongName is { Length: > 0 } longName)
-        {
-            return string.IsNullOrWhiteSpace(format.FormatName)
-                ? longName
-                : $"{longName}（{format.FormatName}）";
-        }
-
-        return string.IsNullOrWhiteSpace(format.FormatName) ? "—" : format.FormatName;
-    }
-
-    private static TimeSpan? ResolveDuration(FileInspection inspection)
-    {
-        if (inspection.Format.Duration is { } duration)
-        {
-            return duration;
-        }
-
-        TimeSpan? longest = null;
-        foreach (var stream in inspection.Streams)
-        {
-            if (stream.Duration is { } streamDuration
-                && (longest is null || streamDuration > longest.Value))
-            {
-                longest = streamDuration;
-            }
-        }
-
-        return longest;
     }
 
     private static string DescribeResolution(IReadOnlyList<InspectionStream> streams)
@@ -279,18 +266,9 @@ public sealed partial class InspectedFileViewModel : ObservableObject
         return parts.Count == 0 ? "—" : string.Join(" · ", parts);
     }
 
-    private static long? TryGetFileSize(string path)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            return info.Exists ? info.Length : null;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return null;
-        }
-    }
+    private static string FormatElapsed(TimeSpan elapsed) => elapsed.TotalSeconds < 1
+        ? $"{elapsed.TotalMilliseconds:0} 毫秒"
+        : $"{elapsed.TotalSeconds:0.00} 秒";
 }
 
 /// <summary>Carries the user-facing reason a row's open/reveal action could not start.</summary>

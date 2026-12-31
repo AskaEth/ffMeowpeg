@@ -5,16 +5,79 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FfMeowpeg.App.Controls">
 
-    <StackPanel Spacing="12">
-        <TextBlock Text="参数" Style="{ThemeResource SubtitleTextBlockStyle}" />
-
-        <controls:ResponsiveColumnsPanel>
+    <controls:ResponsiveColumnsPanel MinColumnWidth="320" ColumnSpacing="14" RowSpacing="10">
+        <Expander
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch"
+            Header="相机预设"
+            IsExpanded="False">
+            <StackPanel Spacing="8">
+                <ComboBox
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    ItemsSource="{Binding BrandOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedBrand, Mode=TwoWay}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Text="{Binding SelectedBrandDescription, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </Expander>
 
         <Expander
             HorizontalAlignment="Stretch"
             HorizontalContentAlignment="Stretch"
-            Header="输出"
+            Header="编码与质量"
             IsExpanded="True">
+            <StackPanel Spacing="12">
+                <ComboBox
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    Header="编码器"
+                    ItemsSource="{Binding EncoderOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedEncoder, Mode=TwoWay}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Text="{Binding AutoEncoderHint, Mode=OneWay}"
+                    TextWrapping="Wrap"
+                    Visibility="{Binding AutoEncoderHintVisibility, Mode=OneWay}" />
+                <ComboBox
+                    HorizontalAlignment="Stretch"
+                    DisplayMemberPath="Label"
+                    Header="速度"
+                    ItemsSource="{Binding SpeedOptions, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedSpeed, Mode=TwoWay}" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <NumberBox
+                        Header="质量值"
+                        ToolTipService.ToolTip="同一编码器下，数值越低通常越清晰。手动修改将退出压缩档位。"
+                        IsEnabled="{Binding CanEditQuality}"
+                        Maximum="{Binding MaxQuality, Mode=OneWay}"
+                        Minimum="0"
+                        SpinButtonPlacementMode="Compact"
+                        Value="{Binding Quality, Mode=TwoWay}" />
+                    <ComboBox
+                        Grid.Column="1"
+                        HorizontalAlignment="Stretch"
+                        DisplayMemberPath="Label"
+                        Header="位深"
+                        ItemsSource="{Binding BitDepthOptions, Mode=OneWay}"
+                        SelectedItem="{Binding SelectedBitDepth, Mode=TwoWay}" />
+                </Grid>
+            </StackPanel>
+        </Expander>
+
+        <Expander
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch"
+            Header="封装与输出"
+            IsExpanded="False">
             <StackPanel Spacing="12">
                 <StackPanel Spacing="4">
                     <ToggleSwitch
@@ -77,79 +140,16 @@
         <Expander
             HorizontalAlignment="Stretch"
             HorizontalContentAlignment="Stretch"
-            Header="品牌预设"
-            IsExpanded="True">
-            <StackPanel Spacing="8">
-                <ComboBox
-                    HorizontalAlignment="Stretch"
-                    DisplayMemberPath="Label"
-                    ItemsSource="{Binding BrandOptions, Mode=OneWay}"
-                    SelectedItem="{Binding SelectedBrand, Mode=TwoWay}" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Style="{ThemeResource CaptionTextBlockStyle}"
-                    Text="{Binding SelectedBrandDescription, Mode=OneWay}"
-                    TextWrapping="Wrap" />
-            </StackPanel>
-        </Expander>
-
-        <Expander
-            HorizontalAlignment="Stretch"
-            HorizontalContentAlignment="Stretch"
-            Header="编码与质量"
-            IsExpanded="True">
-            <StackPanel Spacing="12">
-                <ComboBox
-                    HorizontalAlignment="Stretch"
-                    DisplayMemberPath="Label"
-                    Header="编码器"
-                    ItemsSource="{Binding EncoderOptions, Mode=OneWay}"
-                    SelectedItem="{Binding SelectedEncoder, Mode=TwoWay}" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Style="{ThemeResource CaptionTextBlockStyle}"
-                    Text="{Binding AutoEncoderHint, Mode=OneWay}"
-                    TextWrapping="Wrap"
-                    Visibility="{Binding AutoEncoderHintVisibility, Mode=OneWay}" />
-                <ComboBox
-                    HorizontalAlignment="Stretch"
-                    DisplayMemberPath="Label"
-                    Header="速度"
-                    ItemsSource="{Binding SpeedOptions, Mode=OneWay}"
-                    SelectedItem="{Binding SelectedSpeed, Mode=TwoWay}" />
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <NumberBox
-                        Header="质量（CRF/CQ）"
-                        Maximum="{Binding MaxQuality, Mode=OneWay}"
-                        Minimum="0"
-                        SpinButtonPlacementMode="Compact"
-                        Value="{Binding Quality, Mode=TwoWay}" />
-                    <ComboBox
-                        Grid.Column="1"
-                        HorizontalAlignment="Stretch"
-                        DisplayMemberPath="Label"
-                        Header="位深"
-                        ItemsSource="{Binding BitDepthOptions, Mode=OneWay}"
-                        SelectedItem="{Binding SelectedBitDepth, Mode=TwoWay}" />
-                </Grid>
-            </StackPanel>
-        </Expander>
-
-        <Expander
-            HorizontalAlignment="Stretch"
-            HorizontalContentAlignment="Stretch"
-            Header="画面"
+            Header="尺寸与裁剪"
             IsExpanded="False">
             <StackPanel Spacing="12">
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{ThemeResource CaptionTextBlockStyle}"
-                    Text="缩放使用 lanczos；留空表示保持原始尺寸。"
+                    Text="限定最长边只会缩小画面，设置宽高会取消该限制。全部留空则保持原尺寸。"
                     TextWrapping="Wrap" />
+                <NumberBox Header="最长边（像素）" Minimum="0" PlaceholderText="不限"
+                           Value="{Binding MaxLongEdge, Mode=TwoWay}" SpinButtonPlacementMode="Compact" />
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -238,7 +238,7 @@
         <Expander
             HorizontalAlignment="Stretch"
             HorizontalContentAlignment="Stretch"
-            Header="滤镜"
+            Header="滤镜与 HDR"
             IsExpanded="False">
             <StackPanel Spacing="12">
                 <ComboBox
@@ -403,6 +403,12 @@
             </StackPanel>
         </Expander>
 
+        <Expander Header="硬件编码器检测" IsExpanded="False"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                  Visibility="{Binding HardwareDetailsVisibility}">
+            <TextBlock Text="{Binding HardwareDetails}" Style="{StaticResource PageDescription}" IsTextSelectionEnabled="True" />
+        </Expander>
+
         <Border
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -414,7 +420,7 @@
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{ThemeResource CaptionTextBlockStyle}"
-                    Text="在列表中选中文件后显示探测结果。"
+                    Text="选择文件可查看详细信息。"
                     Visibility="{Binding NoSelectionVisibility, Mode=OneWay}" />
                 <StackPanel
                     Spacing="4"
@@ -462,11 +468,9 @@
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{ThemeResource CaptionTextBlockStyle}"
-                    Text="命令以 argv 列表构造，输出路径临时替换为 .part，完成后原子重命名。"
+                    Text="处理完成后自动将临时文件重命名为目标文件。"
                     TextWrapping="Wrap" />
             </StackPanel>
         </Border>
-
-        </controls:ResponsiveColumnsPanel>
-    </StackPanel>
+    </controls:ResponsiveColumnsPanel>
 </UserControl>

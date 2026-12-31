@@ -26,6 +26,7 @@ public sealed class FfprobeInspectionServiceTests
             },
             request.Arguments);
         Assert.Equal(@"C:\media\sample10bit.mp4", result.Path);
+        Assert.Equal(TimeSpan.FromMilliseconds(10), result.ProbeDuration);
         Assert.Equal("Main 10", Assert.Single(result.Streams).Profile);
         Assert.Empty(result.Diagnostics);
     }

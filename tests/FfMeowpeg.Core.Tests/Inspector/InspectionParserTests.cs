@@ -33,9 +33,96 @@ public sealed class InspectionParserTests
         Assert.Equal("smpte2084", video.ColorTransfer);
         Assert.Equal("bt2020", video.ColorPrimaries);
         Assert.True(video.IsHdr);
-        Assert.Equal("HDR10 (PQ)", video.HdrFormat);
+        Assert.Equal("PQ", video.HdrFormat);
         Assert.Equal("und", video.Language);
         Assert.Equal(new[] { "default" }, video.DispositionFlags!);
+    }
+
+    [Theory]
+    [InlineData("bt2020-10")]
+    [InlineData("bt2020-12")]
+    [InlineData("linear")]
+    [InlineData("smpte428")]
+    [InlineData("smpte431")]
+    [InlineData("smpte432")]
+    [InlineData("unknown")]
+    public void WideGamutAndMasteringDataAloneDoNotEstablishHdr(string transfer)
+    {
+        var stream = Assert.Single(InspectionParser.Parse(
+            $$"""
+            {
+              "streams": [{
+                "codec_type": "video", "color_primaries": "bt2020", "color_transfer": "{{transfer}}",
+                "pix_fmt": "yuv420p10le",
+                "side_data_list": [
+                  { "side_data_type": "Mastering display metadata", "max_luminance": "10000000/10000" }
+                ]
+              }]
+            }
+            """, "wide.mp4").Streams);
+
+        Assert.False(stream.IsHdr);
+        Assert.Null(stream.HdrFormat);
+        var fields = InspectionDisplay.HdrFields(stream);
+        Assert.DoesNotContain("HDR", fields.Keys);
+        Assert.Equal("1000 cd/m²", fields["母版最高亮度"]);
+    }
+
+    [Fact]
+    public void HdrFields_ReadStreamSideDataAndRationalLuminance()
+    {
+        var streams = InspectionParser.Parse(
+            """
+            {
+              "streams": [
+                { "codec_type": "video", "color_transfer": "smpte2084", "side_data_list": [
+                  { "side_data_type": "HDR10+ Dynamic Metadata (SMPTE 2094-40)" },
+                  { "side_data_type": "Mastering display metadata", "min_luminance": "1/10000", "max_luminance": "40000000/10000" },
+                  { "side_data_type": "Content light level metadata", "max_content": 1500, "max_average": 450 }
+                ] },
+                { "codec_type": "video", "codec_tag_string": "hvc1", "side_data_list": [
+                  { "side_data_type": "DOVI configuration record", "dv_profile": 8, "dv_level": 6 }
+                ] },
+                { "codec_type": "video", "codec_tag_string": "dvh1" },
+                { "codec_type": "video", "codec_tag_string": "dvhp" }
+              ]
+            }
+            """, "video.mp4").Streams;
+
+        var plus = InspectionDisplay.HdrFields(streams[0]);
+        Assert.Equal("HDR10+", plus["HDR"]);
+        Assert.Equal("0.0001 cd/m²", plus["母版最低亮度"]);
+        Assert.Equal("4000 cd/m²", plus["母版最高亮度"]);
+        Assert.Equal("1500 cd/m²", plus["MaxCLL"]);
+        Assert.Equal("450 cd/m²", plus["MaxFALL"]);
+
+        var dolby = InspectionDisplay.HdrFields(streams[1]);
+        Assert.Equal("Dolby Vision", dolby["HDR"]);
+        Assert.Equal("Profile 8", dolby["杜比视界档次"]);
+        Assert.Equal("Level 6", dolby["杜比视界级别"]);
+        Assert.Equal("Dolby Vision", streams[2].HdrFormat);
+        Assert.False(streams[3].IsHdr);
+    }
+
+    [Fact]
+    public void HdrFields_RecognizeHlgOnStillImageAndIgnoreInvalidLuminance()
+    {
+        var image = Assert.Single(InspectionParser.Parse(
+            """
+            {
+              "streams": [{
+                "codec_type": "video", "codec_name": "png", "color_transfer": "arib-std-b67",
+                "side_data_list": [
+                  { "side_data_type": "Mastering display metadata", "min_luminance": "1/0", "max_luminance": "NaN" },
+                  { "side_data_type": "Content light level metadata", "max_content": -1, "max_average": 0 }
+                ]
+              }]
+            }
+            """, "still.png").Streams);
+
+        Assert.Equal(MediaStreamKind.Image, image.Kind);
+        Assert.True(image.IsHdr);
+        Assert.Equal("HLG", Assert.Single(InspectionDisplay.HdrFields(image)).Value);
     }
 
     [Fact]

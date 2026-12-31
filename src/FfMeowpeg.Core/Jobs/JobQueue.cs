@@ -554,14 +554,15 @@ public sealed class JobQueue : IJobQueue
     private async Task PrepareJobAsync(JobEntry job, CancellationTokenSource cancellation)
     {
         var token = cancellation.Token;
-        TimeSpan? duration = job.Duration;
+        // The first input can be shorter than the output of a concatenation.
+        var duration = job.Definition.ExpectedDuration ?? job.Duration;
         OutputPlan plan;
         try
         {
             if (_mediaProbe is not null && !job.ProbeCompleted)
             {
                 var media = await _mediaProbe.ProbeAsync(job.Definition.InputPath, token).ConfigureAwait(false);
-                duration = media.Duration;
+                duration ??= media.Duration;
             }
 
             token.ThrowIfCancellationRequested();

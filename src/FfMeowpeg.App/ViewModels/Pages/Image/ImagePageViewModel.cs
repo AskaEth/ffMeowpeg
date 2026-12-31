@@ -67,7 +67,7 @@ public sealed partial class ImagePageViewModel : MediaPageViewModelBase, IDispos
             "格式转换、缩放、批量处理与动图。",
             "\uEB9F",
             "尚未导入图片",
-            "把图片文件拖到窗口，或从本地选择文件。",
+            "拖入图片或文件夹，也可以添加视频来提取帧。",
             "选择图片")
     {
         this.probe = probe ?? throw new ArgumentNullException(nameof(probe));
@@ -105,10 +105,47 @@ public sealed partial class ImagePageViewModel : MediaPageViewModelBase, IDispos
 
         initialized = true;
         ApplyFormatDefaults(SelectedFormat);
+        QuickPresets.Configure(
+            () => (SelectedFormat, Quality, IsLossless, IsProgressive, SelectedChroma, Dpi, PreserveMetadata),
+            state =>
+            {
+                SelectedFormat = state.SelectedFormat;
+                Quality = state.Quality;
+                IsLossless = state.IsLossless;
+                IsProgressive = state.IsProgressive;
+                SelectedChroma = state.SelectedChroma;
+                Dpi = state.Dpi;
+                PreserveMetadata = state.PreserveMetadata;
+            },
+            ("高清 JPEG", "质量 92", "常用照片格式，透明通道将丢失",
+                () => SetEncoding(ImageFormat.Jpeg, 92)),
+            ("轻量 JPEG", "质量 75", "压缩照片体积，透明通道将丢失",
+                () => SetEncoding(ImageFormat.Jpeg, 75)),
+            ("网页 WebP", "质量 80", "适合网页图片，支持透明背景",
+                () => SetEncoding(ImageFormat.WebP, 80)),
+            ("无损 PNG", "支持透明背景", "使用 PNG 无损编码，适合截图与图标",
+                () => SetEncoding(ImageFormat.Png, 100)));
+
         RefreshDerivedState();
     }
 
-    public new IAsyncRelayCommand StartCommand { get; }
+    private void SetEncoding(ImageFormat format, int quality)
+    {
+        var preserve = PreserveMetadata;
+        SelectedFormat = Formats.First(item => item.Format == format);
+        Quality = quality;
+        IsLossless = format == ImageFormat.Png;
+        IsProgressive = false;
+        SelectedChroma = ChromaOptions[0];
+        PreserveMetadata = preserve && SelectedFormat.PreservesExif;
+    }
+
+    partial void OnSelectedModeChanged(ImageModeOption? value) =>
+        QuickPresets.BarVisibility = value?.Value == ImagePageMode.Still ? Visibility.Visible : Visibility.Collapsed;
+
+    partial void OnIsBusyChanged(bool value) => QuickPresets.IsEnabled = !value;
+
+    public override IAsyncRelayCommand StartCommand { get; }
 
     public override IReadOnlySet<string> AcceptedExtensions { get; } =
         new HashSet<string>(
@@ -599,6 +636,7 @@ public sealed partial class ImagePageViewModel : MediaPageViewModelBase, IDispos
             return;
         }
 
+        QuickPresets.RefreshSelection();
         if (e.PropertyName is nameof(CommandPreview) or nameof(StructureSummary) or nameof(MirrorNote)
             or nameof(PreserveStructureAvailable) or nameof(PanelMessage) or nameof(PanelMessageTitle)
             or nameof(PanelMessageSeverity) or nameof(IsPanelMessageOpen) or nameof(IsBusy)
@@ -948,6 +986,15 @@ public sealed partial class ImagePageViewModel : MediaPageViewModelBase, IDispos
 
     private void OnFilesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.OldItems is not null)
+        {
+            foreach (var row in e.OldItems.OfType<MediaFileRowViewModel>())
+            {
+                rowsByPath.Remove(row.FullPath);
+                probes.Remove(row.FullPath);
+            }
+        }
+
         if (e.Action == NotifyCollectionChangedAction.Reset)
         {
             rowsByJob.Clear();
@@ -970,30 +1017,20 @@ public sealed partial class ImagePageViewModel : MediaPageViewModelBase, IDispos
         ScheduleRefresh();
     }
 
-    private async Task ProbeAsync(MediaFileRowViewModel row)
-    {
-        try
+    private Task ProbeAsync(MediaFileRowViewModel row) =>
+        ProbeRowAsync(row, probe, ApplyProbe, exception =>
         {
-            var info = await probe.ProbeAsync(row.FullPath).ConfigureAwait(false);
-            dispatcher.TryEnqueue(() => ApplyProbe(row, info));
-        }
-        catch (Exception exception)
-        {
-            dispatcher.TryEnqueue(() =>
+            row.CodecText = "无法读取";
+            row.DurationText = "—";
+            if (!IsRejectedInput(row.FullPath, out var rejection))
             {
-                row.CodecText = "无法读取";
-                row.DurationText = "—";
-                if (!IsRejectedInput(row.FullPath, out var rejection))
-                {
-                    ShowMessage("读取失败", $"{row.FileName}：{exception.Message}", InfoBarSeverity.Warning);
-                }
-                else
-                {
-                    row.StatusText = rejection;
-                }
-            });
-        }
-    }
+                ShowMessage("读取失败", $"{row.FileName}：{exception.Message}", InfoBarSeverity.Warning);
+            }
+            else
+            {
+                row.StatusText = rejection;
+            }
+        });
 
     private void ApplyProbe(MediaFileRowViewModel row, MediaInfo info)
     {

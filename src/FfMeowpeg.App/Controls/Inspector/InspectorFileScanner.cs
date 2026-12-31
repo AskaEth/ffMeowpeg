@@ -42,14 +42,16 @@ internal static class InspectorFileScanner
 
             try
             {
-                foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+                // Windows directory enumeration already returns attributes. Reuse them so a
+                // network share need not answer another metadata request for each entry.
+                foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
                     FileAttributes attributes;
                     try
                     {
-                        attributes = File.GetAttributes(entry);
+                        attributes = entry.Attributes;
                     }
                     catch (Exception exception) when (IsAccessFailure(exception))
                     {
@@ -60,7 +62,7 @@ internal static class InspectorFileScanner
                     {
                         if ((attributes & FileAttributes.ReparsePoint) == 0)
                         {
-                            pending.Push(entry);
+                            pending.Push(entry.FullName);
                         }
 
                         continue;
@@ -72,7 +74,7 @@ internal static class InspectorFileScanner
                         onProgress?.Invoke(scannedFiles, files.Count);
                     }
 
-                    if (!IsAccepted(entry, acceptedExtensions))
+                    if (!IsAccepted(entry.Name, acceptedExtensions))
                     {
                         skippedFiles++;
                         continue;
@@ -84,9 +86,9 @@ internal static class InspectorFileScanner
                         break;
                     }
 
-                    if (seen.Add(entry))
+                    if (seen.Add(entry.FullName))
                     {
-                        files.Add(entry);
+                        files.Add(entry.FullName);
                     }
                 }
             }

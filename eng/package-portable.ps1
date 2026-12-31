@@ -367,6 +367,65 @@ function New-FfmpegNoticeFile {
     [System.IO.File]::WriteAllLines((Join-Path $PackageDirectory 'ffmpeg-NOTICE.txt'), $lines, $Utf8NoBom)
 }
 
+function Assert-WindowsBaseline {
+    param([string] $Dotnet, [string] $Project, [string] $Installer)
+
+    # Check the evaluated SDK properties, not the Windows SDK version in the TFM.
+    $output = & $Dotnet msbuild $Project -nologo -p:Configuration=Release -p:RuntimeIdentifier=win-x64 -p:SelfContained=true '-getProperty:TargetPlatformMinVersion,SupportedOSPlatformVersion'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read Windows platform requirements from MSBuild.' }
+    $platform = ($output | Out-String | ConvertFrom-Json).Properties
+    $minimum = '10.0.17763.0'
+    if ($platform.TargetPlatformMinVersion -ne $minimum -or $platform.SupportedOSPlatformVersion -ne $minimum) {
+        throw "Expected Windows $minimum. Got TargetPlatformMinVersion=$($platform.TargetPlatformMinVersion), SupportedOSPlatformVersion=$($platform.SupportedOSPlatformVersion)."
+    }
+
+    $minVersion = [regex]::Match([IO.File]::ReadAllText($Installer), '(?im)^\s*MinVersion\s*=\s*([\d.]+)\s*$').Groups[1].Value
+    if ($minVersion -ne ([version]$minimum).ToString(3)) {
+        throw "Expected the installer to target Windows $minimum. Got MinVersion=$minVersion."
+    }
+    Write-Host "Minimum Windows version: $minimum (app and installer)"
+}
+
+function Resolve-PackageFolder {
+    param([string] $Name, [string] $PackageVersion)
+
+    $roots = @($env:NUGET_PACKAGES) + @($env:NUGET_FALLBACK_PACKAGES -split ';')
+    foreach ($folder in $roots) {
+        if ([string]::IsNullOrWhiteSpace($folder)) { continue }
+        $path = Join-Path $folder "$Name\$PackageVersion"
+        if (Test-Path -LiteralPath $path -PathType Container) { return $path }
+    }
+    throw "Cannot locate the restored $Name $PackageVersion to collect its license files."
+}
+
+function Copy-RuntimeNotices {
+    param([string] $PackageDirectory, [string] $DotnetDirectory)
+
+    # Read the versions actually published. Different SDK patches may carry different runtime packs.
+    $config = Get-Content -Raw -LiteralPath (Join-Path $PackageDirectory 'ffMeowpeg.runtimeconfig.json') | ConvertFrom-Json
+    $framework = $config.runtimeOptions.includedFrameworks | Where-Object { $_.name -eq 'Microsoft.NETCore.App' }
+    $deps = Get-Content -Raw -LiteralPath (Join-Path $PackageDirectory 'ffMeowpeg.deps.json') | ConvertFrom-Json
+    $winApp = $deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'Microsoft.WindowsAppSDK/*' }
+    if (-not $framework -or -not $winApp) { throw 'Published runtime metadata is incomplete.' }
+
+    $runtimePath = Resolve-PackageFolder 'microsoft.netcore.app.runtime.win-x64' $framework.version
+    $winAppPath = Resolve-PackageFolder 'microsoft.windowsappsdk' ($winApp.Split('/')[1])
+    $notices = Join-Path $PackageDirectory 'licenses'
+    New-Item -ItemType Directory -Path $notices -Force | Out-Null
+    $sources = @{
+        'dotnet-Windows-LICENSE.txt' = Join-Path $DotnetDirectory 'LICENSE.txt'
+        'dotnet-runtime-LICENSE.txt' = Join-Path $runtimePath 'LICENSE.TXT'
+        'dotnet-THIRD-PARTY-NOTICES.txt' = Join-Path $runtimePath 'THIRD-PARTY-NOTICES.TXT'
+        'WindowsAppSDK-LICENSE.txt' = Join-Path $winAppPath 'license.txt'
+        'WindowsAppSDK-NOTICE.txt' = Join-Path $winAppPath 'NOTICE.txt'
+    }
+    foreach ($file in $sources.Keys) {
+        Copy-Item -LiteralPath $sources[$file] -Destination (Join-Path $notices $file)
+        [void] (Assert-PackageFile -PackageDirectory $notices -FileName $file -Description 'runtime notices')
+    }
+    Write-Host "Runtime notices: Microsoft.NETCore.App $($framework.version), $winApp"
+}
+
 function Test-PortableConfigDirectory {
     param([Parameter(Mandatory = $true)][string] $PackageDirectory)
 
@@ -387,27 +446,38 @@ function Invoke-LaunchProbe {
     param([Parameter(Mandatory = $true)][string] $PackageDirectory)
 
     $configDirectory = Join-Path $PackageDirectory 'config'
+    if (-not [Environment]::UserInteractive) {
+        throw 'LaunchProbe requires an interactive Windows desktop. Run the portable build without -LaunchProbe in SSH sessions.'
+    }
+
     $process = Start-Process -FilePath (Join-Path $PackageDirectory 'ffMeowpeg.exe') -WorkingDirectory $PackageDirectory -PassThru
-    $deadline = (Get-Date).AddSeconds(25)
-    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $configDirectory) -and -not $process.HasExited) {
-        Start-Sleep -Milliseconds 500
+    try {
+        $deadline = (Get-Date).AddSeconds(25)
+        do {
+            Start-Sleep -Milliseconds 500
+            $process.Refresh()
+            if ($process.HasExited) {
+                throw "Launch probe exited before creating the main window (exit code $($process.ExitCode))."
+            }
+            if ($process.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $configDirectory)) {
+                Write-Host 'Launch probe found the application window and portable configuration.'
+                return
+            }
+        } while ((Get-Date) -lt $deadline)
+        throw 'Launch probe timed out waiting for the main window and portable configuration.'
     }
-
-    $configCreated = Test-Path -LiteralPath $configDirectory
-    if (-not $process.HasExited) {
-        $process.Kill()
-        $process.WaitForExit()
-        Write-Host 'probe process did not exit on its own; terminated'
-    }
-    else {
-        Write-Host "probe process exited with code $($process.ExitCode)"
-    }
-
-    Write-Host "probe config directory created: $configCreated"
-
-    # A probe must never leave first-run state inside the shipped payload.
-    if (Test-Path -LiteralPath $configDirectory) {
-        Remove-Item -LiteralPath $configDirectory -Recurse -Force
+    finally {
+        if (-not $process.HasExited) {
+            [void] $process.CloseMainWindow()
+            if (-not $process.WaitForExit(5000)) {
+                $process.Kill()
+                $process.WaitForExit()
+            }
+        }
+        $process.Dispose()
+        if (Test-Path -LiteralPath $configDirectory) {
+            Remove-Item -LiteralPath $configDirectory -Recurse -Force
+        }
     }
 }
 
@@ -508,6 +578,9 @@ foreach ($leftover in @($temporaryZipPath, $previousZipPath)) {
     }
 }
 
+Write-Section 'Windows compatibility'
+Assert-WindowsBaseline -Dotnet $dotnetPath -Project $appProject -Installer (Join-Path $sourceRoot 'packaging\ffMeowpeg.iss')
+
 Write-Section 'dotnet publish'
 $publishArguments = @(
     'publish', $appProject,
@@ -536,7 +609,11 @@ Write-Section 'copy assets'
 [void] (Assert-PackageFile -PackageDirectory $stagingDirectory -FileName 'Assets\Branding\app.ico' -Description 'the runtime brand icon')
 [void] (Assert-PackagePattern -PackageDirectory $stagingDirectory -Pattern 'Microsoft.UI.Xaml*.dll' -Description 'the WinUI 3 runtime')
 [void] (Assert-PackagePattern -PackageDirectory $stagingDirectory -Pattern 'Microsoft.WindowsAppRuntime*.dll' -Description 'the Windows App SDK runtime')
-[void] (Assert-PackagePattern -PackageDirectory $stagingDirectory -Pattern 'coreclr.dll' -Description 'the self-contained .NET runtime')
+foreach ($file in @('coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'System.Private.CoreLib.dll')) {
+    [void] (Assert-PackageFile -PackageDirectory $stagingDirectory -FileName $file -Description 'the self-contained .NET runtime')
+}
+[void] (Assert-PackageFile -PackageDirectory $stagingDirectory -FileName 'Assets\Branding\app-64.png' -Description 'the title bar icon')
+Copy-RuntimeNotices -PackageDirectory $stagingDirectory -DotnetDirectory (Split-Path -Parent $dotnetPath)
 
 Copy-Item -LiteralPath $ffmpegExe -Destination (Join-Path $stagingDirectory 'ffmpeg.exe')
 Copy-Item -LiteralPath $ffprobeExe -Destination (Join-Path $stagingDirectory 'ffprobe.exe')

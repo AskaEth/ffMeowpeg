@@ -32,6 +32,38 @@ internal static class InspectorFormatting
             ["tur"] = "土耳其语",
         };
 
+    public static string DescribeContainer(InspectionFormat format)
+    {
+        if (format.FormatLongName is { Length: > 0 } longName)
+        {
+            return string.IsNullOrWhiteSpace(format.FormatName)
+                ? longName
+                : $"{longName}（{format.FormatName}）";
+        }
+
+        return string.IsNullOrWhiteSpace(format.FormatName) ? "—" : format.FormatName;
+    }
+
+    public static TimeSpan? ResolveDuration(FileInspection inspection)
+    {
+        if (inspection.Format.Duration is { } duration)
+        {
+            return duration;
+        }
+
+        TimeSpan? longest = null;
+        foreach (var stream in inspection.Streams)
+        {
+            if (stream.Duration is { } streamDuration
+                && (longest is null || streamDuration > longest.Value))
+            {
+                longest = streamDuration;
+            }
+        }
+
+        return longest;
+    }
+
     public static string FormatDuration(TimeSpan? duration)
     {
         if (duration is not { } value || value <= TimeSpan.Zero)
@@ -146,43 +178,13 @@ internal static class InspectorFormatting
     public static string FormatDisposition(IReadOnlyList<string>? flags) =>
         flags is { Count: > 0 } ? string.Join("、", flags) : "—";
 
-    public static string FormatTags(IReadOnlyDictionary<string, string>? tags, int limit = 6)
-    {
-        if (tags is not { Count: > 0 })
-        {
-            return string.Empty;
-        }
+    public static string FormatTags(IReadOnlyDictionary<string, string>? tags) =>
+        tags is { Count: > 0 }
+            ? string.Join(Environment.NewLine, tags.Select(tag => $"{tag.Key}={tag.Value}"))
+            : string.Empty;
 
-        var parts = tags
-            .Take(limit)
-            .Select(tag => $"{tag.Key}={Sanitize(tag.Value)}");
-        var text = string.Join("；", parts);
-        return tags.Count > limit ? text + $"；…（共 {tags.Count} 项）" : text;
-    }
-
-    public static string FormatSideData(InspectionSideData sideData)
-    {
-        if (sideData.Properties.Count == 0)
-        {
-            return sideData.Type;
-        }
-
-        var details = string.Join(
-            "；",
-            sideData.Properties
-                .Take(4)
-                .Select(property => $"{property.Key}={Sanitize(property.Value)}"));
-        return $"{sideData.Type}：{details}";
-    }
-
-    public static string Sanitize(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return string.Empty;
-        }
-
-        var flattened = value.ReplaceLineEndings(" ").Replace('\t', ' ').Trim();
-        return flattened.Length <= 160 ? flattened : flattened[..160] + "…";
-    }
+    public static string FormatSideData(InspectionSideData sideData) =>
+        sideData.Properties.Count == 0
+            ? sideData.Type
+            : $"{sideData.Type}{Environment.NewLine}{FormatTags(sideData.Properties)}";
 }

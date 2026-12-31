@@ -73,6 +73,25 @@ public sealed class JobQueueTests
     }
 
     [Fact]
+    public async Task Queue_UsesExpectedOutputDurationForMultiInputJobs()
+    {
+        using var directory = new TempDirectory();
+        var runner = new FakeProcessRunner((request, _, _) =>
+        {
+            FakeProcessRunner.WriteOutput(request);
+            return Task.FromResult(new ProcessRunResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+        });
+        var probe = new FakeMediaProbe { Handler = _ => TimeSpan.FromSeconds(10) };
+        var (queue, aggregator) = CreateQueue(runner, new FakeOutputPlanner(), probe, concurrency: 1);
+        var joined = queue.Enqueue(JobFactory.Create(directory, "joined") with { ExpectedDuration = TimeSpan.FromSeconds(30) });
+        var regular = queue.Enqueue(JobFactory.Create(directory, "regular"));
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(TimeSpan.FromSeconds(30), aggregator.GetJobProgress(joined)!.Duration);
+        Assert.Equal(TimeSpan.FromSeconds(10), aggregator.GetJobProgress(regular)!.Duration);
+    }
+
+    [Fact]
     public async Task Queue_IsolatesFailingJob()
     {
         using var directory = new TempDirectory();

@@ -12,7 +12,7 @@
         VerticalScrollBarVisibility="Auto"
         HorizontalScrollBarVisibility="Disabled">
         <controls:MediaWorkspace
-            MinHeight="520"
+            MinHeight="408"
             Height="{Binding ViewportHeight, ElementName=PageScroll}">
             <controls:MediaWorkspace.ParameterContent>
                 <imageControls:ImageParameterPanel />

@@ -26,7 +26,7 @@ public sealed partial class VideoParameterPanel : UserControl
             var window = App.MainWindowInstance;
             if (window is null)
             {
-                viewModel.ShowError("窗口尚未就绪。");
+                viewModel.ReportError("窗口尚未就绪。");
                 return;
             }
 
@@ -42,7 +42,7 @@ public sealed partial class VideoParameterPanel : UserControl
         }
         catch (Exception exception)
         {
-            viewModel.ShowError($"选择目录失败：{exception.Message}");
+            viewModel.ReportError($"选择目录失败：{exception.Message}");
         }
     }
 
@@ -62,7 +62,7 @@ public sealed partial class VideoParameterPanel : UserControl
         }
         catch (Exception exception)
         {
-            viewModel.ShowError($"复制失败：{exception.Message}");
+            viewModel.ReportError($"复制失败：{exception.Message}");
         }
     }
 }

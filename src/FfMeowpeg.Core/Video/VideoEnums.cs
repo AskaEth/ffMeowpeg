@@ -80,6 +80,7 @@ public enum VideoAudioMode
     Aac320,
     Opus192,
     Remove,
+    Aac128,
 }
 
 public enum VideoDenoise

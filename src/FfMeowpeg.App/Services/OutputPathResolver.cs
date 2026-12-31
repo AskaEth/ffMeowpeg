@@ -73,7 +73,9 @@ public static class OutputPathResolver
             return Environment.CurrentDirectory;
         }
 
-        if (TryNormalize(sourceDirectory, out var normalized, out var reason))
+        // This is the parent of an imported path. Rechecking it for every preview
+        // sends a redundant metadata request to the server for files on a share.
+        if (TryNormalize(sourceDirectory, out var normalized, out var reason, checkForFile: false))
         {
             return normalized;
         }
@@ -82,7 +84,7 @@ public static class OutputPathResolver
         return Environment.CurrentDirectory;
     }
 
-    private static bool TryNormalize(string path, out string normalized, out string reason)
+    private static bool TryNormalize(string path, out string normalized, out string reason, bool checkForFile = true)
     {
         normalized = string.Empty;
         reason = string.Empty;
@@ -131,7 +133,7 @@ public static class OutputPathResolver
             return false;
         }
 
-        if (File.Exists(normalized))
+        if (checkForFile && File.Exists(normalized))
         {
             reason = "该路径是一个文件，不能作为输出目录。";
             normalized = string.Empty;

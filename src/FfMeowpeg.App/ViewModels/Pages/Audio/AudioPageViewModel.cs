@@ -7,6 +7,7 @@ using FfMeowpeg.App.ViewModels.Pages;
 using FfMeowpeg.Core.Audio;
 using FfMeowpeg.Core.Contracts;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace FfMeowpeg.App.ViewModels.Pages.Audio;
@@ -45,9 +46,7 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
     private readonly DispatcherQueueTimer refreshTimer;
     private readonly Dictionary<string, MediaInfo> mediaInfos = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Guid, MediaFileRowViewModel> jobRows = [];
-    private readonly HashSet<string> probedPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<MediaFileRowViewModel> enqueuedRows = [];
-    private readonly SemaphoreSlim probeGate = new(4);
     private List<string> cachedSourcePaths = [];
     private SourceRoot? cachedSourceRoot;
     private int filesVersion;
@@ -68,10 +67,10 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
         : base(
             settingsService,
             "音频",
-            "格式转换、响度标准化、裁剪与合并。",
+            "格式转换、音轨提取与响度标准化",
             "\uE8D6",
             "尚未导入音频",
-            "把音频文件拖到窗口，或从本地选择文件。",
+            "拖入音频或文件夹，也可以从视频提取音轨。",
             "选择音频")
     {
         this.jobQueue = jobQueue ?? throw new ArgumentNullException(nameof(jobQueue));
@@ -138,7 +137,41 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
         refreshTimer.IsRepeating = false;
         refreshTimer.Tick += OnRefreshTimerTick;
 
+        QuickPresets.Configure(
+            () => (SelectedFormat, IsVbr, BitrateKbps, SelectedSampleRate, SelectedChannels, SelectedBitDepth),
+            state =>
+            {
+                SelectedFormat = state.SelectedFormat;
+                IsVbr = state.IsVbr;
+                BitrateKbps = state.BitrateKbps;
+                SelectedSampleRate = state.SelectedSampleRate;
+                SelectedChannels = state.SelectedChannels;
+                SelectedBitDepth = state.SelectedBitDepth;
+            },
+            ("通用 MP3", "192 kbps · 双声道", "MP3，44.1 kHz 立体声，兼顾体积与兼容性",
+                () => SetEncoding(AudioFormat.Mp3, 192, 44100, 2)),
+            ("轻量 AAC", "M4A · 128 kbps", "AAC，48 kHz 立体声，适合日常分享",
+                () => SetEncoding(AudioFormat.Aac, 128, 48000, 2)),
+            ("语音压缩", "MP3 · 64 kbps", "单声道，32 kHz，适合会议和录音",
+                () => SetEncoding(AudioFormat.Mp3, 64, 32000, 1)),
+            ("无损 FLAC", "保留采样率与声道", "保留原采样率和声道，位深自动选择，码率由音频内容决定",
+                () => SetEncoding(AudioFormat.Flac, null, null, null)));
+
         RefreshDerivedState();
+    }
+
+    private void SetEncoding(AudioFormat format, int? bitrate, int? sampleRate, int? channels)
+    {
+        SelectedFormat = FormatOptions.First(item => item.Format == format);
+        if (bitrate is { } target)
+        {
+            IsVbr = false;
+            BitrateKbps = target;
+        }
+
+        SelectedSampleRate = SampleRateOptions.First(item => item.Value == sampleRate);
+        SelectedChannels = ChannelOptions.First(item => item.Value == channels);
+        SelectedBitDepth = BitDepthOptions[0];
     }
 
     public IReadOnlyList<AudioFormatOption> FormatOptions { get; }
@@ -153,21 +186,27 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
 
     public override IReadOnlySet<string> AcceptedExtensions => AcceptedAudioAndVideo;
 
-    /// <summary>
-    /// The shared Start button binds <c>StartCommand</c>; hiding the shell placeholder makes it enqueue
-    /// the audio jobs instead of showing the preview message.
-    /// </summary>
-    public new IRelayCommand StartCommand => EnqueueCommand;
+    public override IRelayCommand StartCommand => EnqueueCommand;
 
     public bool CanEnqueue => HasFiles && !IsBusy;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BitDepthEnabled))]
+    [NotifyPropertyChangedFor(nameof(BitrateModeVisibility))]
+    [NotifyPropertyChangedFor(nameof(LosslessHintVisibility))]
+    [NotifyPropertyChangedFor(nameof(VbrQualityVisibility))]
+    [NotifyPropertyChangedFor(nameof(BitrateEnabled))]
+    [NotifyPropertyChangedFor(nameof(DisplayedBitrate))]
     private AudioFormatOption selectedFormat = new(AudioFormat.Mp3, "MP3");
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VbrQualityVisibility))]
+    [NotifyPropertyChangedFor(nameof(BitrateEnabled))]
+    [NotifyPropertyChangedFor(nameof(DisplayedBitrate))]
     private bool isVbr;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayedBitrate))]
     private double bitrateKbps = 192;
 
     [ObservableProperty]
@@ -184,8 +223,30 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
 
     public bool BitDepthEnabled => AudioFormatCatalog.SupportsBitDepth(SelectedFormat.Format);
 
-    partial void OnSelectedFormatChanged(AudioFormatOption value) =>
-        OnPropertyChanged(nameof(BitDepthEnabled));
+    private bool UsesVbrQuality => IsVbr && SelectedFormat.Format is AudioFormat.Mp3 or AudioFormat.Aac;
+
+    private bool SupportsBitrate => SelectedFormat.Format is AudioFormat.Mp3 or AudioFormat.Aac or AudioFormat.Opus;
+
+    public bool BitrateEnabled => SupportsBitrate && !UsesVbrQuality;
+
+    public Visibility BitrateModeVisibility => SupportsBitrate ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility LosslessHintVisibility => SupportsBitrate ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility VbrQualityVisibility => UsesVbrQuality ? Visibility.Visible : Visibility.Collapsed;
+
+    // NaN is the WinUI NumberBox empty value. Preserve the user's last lossy target for switching back.
+    public double DisplayedBitrate
+    {
+        get => BitrateEnabled ? BitrateKbps : double.NaN;
+        set
+        {
+            if (BitrateEnabled)
+            {
+                BitrateKbps = value;
+            }
+        }
+    }
 
     [ObservableProperty]
     private bool preserveSourceStructure;
@@ -449,10 +510,18 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
     {
         filesVersion++;
 
+        if (e.OldItems is not null)
+        {
+            foreach (var row in e.OldItems.OfType<MediaFileRowViewModel>())
+            {
+                mediaInfos.Remove(row.FullPath);
+                enqueuedRows.Remove(row);
+            }
+        }
+
         if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
         {
             mediaInfos.Clear();
-            probedPaths.Clear();
             jobRows.Clear();
             enqueuedRows.Clear();
             cachedSourceRoot = null;
@@ -464,7 +533,7 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
         {
             foreach (var item in e.NewItems)
             {
-                if (item is MediaFileRowViewModel row && probedPaths.Add(row.FullPath))
+                if (item is MediaFileRowViewModel row)
                 {
                     _ = ProbeAsync(row);
                 }
@@ -476,29 +545,14 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
         ScheduleRefresh();
     }
 
-    private async Task ProbeAsync(MediaFileRowViewModel row)
-    {
-        await probeGate.WaitAsync();
-        try
+    private Task ProbeAsync(MediaFileRowViewModel row) =>
+        ProbeRowAsync(row, mediaProbe, ApplyProbe, exception =>
         {
-            var info = await mediaProbe.ProbeAsync(row.FullPath);
-            dispatcher.TryEnqueue(() => ApplyProbe(row, info));
-        }
-        catch (Exception exception)
-        {
-            dispatcher.TryEnqueue(() =>
-            {
-                row.DurationText = "—";
-                row.CodecText = "探测失败";
-                row.StatusText = DescribeSourcePath(row) + " · 探测失败";
-                StatusMessage = $"无法探测 {row.FileName}：{exception.Message}";
-            });
-        }
-        finally
-        {
-            probeGate.Release();
-        }
-    }
+            row.DurationText = "—";
+            row.CodecText = "探测失败";
+            row.StatusText = DescribeSourcePath(row) + " · 探测失败";
+            StatusMessage = $"无法探测 {row.FileName}：{exception.Message}";
+        });
 
     private void ApplyProbe(MediaFileRowViewModel row, MediaInfo info)
     {
@@ -553,8 +607,10 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
             return;
         }
 
+        QuickPresets.RefreshSelection();
         if (e.PropertyName == nameof(IsBusy))
         {
+            QuickPresets.IsEnabled = !IsBusy;
             EnqueueCommand.NotifyCanExecuteChanged();
             return;
         }
@@ -750,12 +806,10 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
             TruePeakDb = TruePeakDb,
         };
 
-        return new AudioSettings
+        var settings = new AudioSettings
         {
             Format = SelectedFormat.Format,
-            BitrateMode = IsVbr ? AudioBitrateMode.Variable : AudioBitrateMode.Constant,
-            BitrateKbps = (int)Math.Round(BitrateKbps),
-            VbrQuality = (int)Math.Round(VbrQuality),
+            BitrateMode = IsVbr && SupportsBitrate ? AudioBitrateMode.Variable : AudioBitrateMode.Constant,
             SampleRate = SelectedSampleRate.Value,
             Channels = SelectedChannels.Value,
             BitDepth = SelectedBitDepth.Value,
@@ -763,6 +817,14 @@ public sealed partial class AudioPageViewModel : MediaPageViewModelBase
             Processing = processing,
             Loudness = loudness,
         };
+
+        // Hidden number boxes may contain an empty or unfinished edit from another format.
+        if (UsesVbrQuality)
+        {
+            return settings with { VbrQuality = (int)Math.Round(VbrQuality) };
+        }
+
+        return BitrateEnabled ? settings with { BitrateKbps = (int)Math.Round(BitrateKbps) } : settings;
     }
 
     private TimeSpan? ProbeDuration(string path) =>

@@ -4,6 +4,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FfMeowpeg.App.Services;
+using FfMeowpeg.Core.Contracts;
 using Microsoft.UI.Xaml;
 
 namespace FfMeowpeg.App.ViewModels.Pages;
@@ -18,6 +19,8 @@ internal static class MediaExtensions
     [
         "mp4", "mov", "mkv", "avi", "mts", "m2ts", "mxf", "ts",
         "webm", "m4v", "mpg", "mpeg", "wmv", "flv", "3gp",
+        "vob", "ogv", "rm", "rmvb", "asf", "3g2", "f4v", "m2v", "m2t", "mpe", "divx",
+        "h264", "264", "h265", "265", "hevc", "av1", "ivf", "m4s", "dv", "y4m", "nut",
     ];
 
     public static IReadOnlyList<string> Audio { get; } =
@@ -45,25 +48,13 @@ internal static class MediaExtensions
     }
 }
 
-public sealed partial class MediaFileRowViewModel : ObservableObject
+public partial class MediaFileRowViewModel : ObservableObject
 {
     public MediaFileRowViewModel(string path)
     {
         FullPath = path;
         FileName = Path.GetFileName(path);
-
-        try
-        {
-            var info = new FileInfo(path);
-            if (info.Exists)
-            {
-                SizeText = FormatSize(info.Length);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            SizeText = "—";
-        }
+        RelativePathText = FileName;
     }
 
     public string FullPath { get; }
@@ -71,12 +62,22 @@ public sealed partial class MediaFileRowViewModel : ObservableObject
     public string FileName { get; }
 
     [ObservableProperty]
+    private string relativePathText;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DetailsText))]
+    private string resolutionText = "—";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DetailsText))]
     private string durationText = "—";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DetailsText))]
     private string codecText = "—";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DetailsText))]
     private string sizeText = "—";
 
     [ObservableProperty]
@@ -88,11 +89,16 @@ public sealed partial class MediaFileRowViewModel : ObservableObject
 
     public string PercentText => $"{Percent:0}%";
 
-    private static string FormatSize(long bytes) => bytes switch
+    public string DetailsText => string.Join("  ·  ",
+        new[] { DurationText, ResolutionText, CodecText, SizeText }
+            .Where(value => !string.IsNullOrWhiteSpace(value) && value != "—"));
+
+    internal static string FormatSize(long? bytes) => bytes switch
     {
-        >= 1024L * 1024 * 1024 => $"{bytes / (1024d * 1024 * 1024):0.0} GB",
-        >= 1024L * 1024 => $"{bytes / (1024d * 1024):0.0} MB",
-        >= 1024 => $"{bytes / 1024d:0.0} KB",
+        null => "—",
+        >= 1024L * 1024 * 1024 => $"{bytes.Value / (1024d * 1024 * 1024):0.0} GB",
+        >= 1024L * 1024 => $"{bytes.Value / (1024d * 1024):0.0} MB",
+        >= 1024 => $"{bytes.Value / 1024d:0.0} KB",
         _ => $"{bytes} B",
     };
 }
@@ -147,7 +153,7 @@ public abstract partial class MediaPageViewModelBase : ObservableObject
     [NotifyPropertyChangedFor(nameof(ParameterPaneToggleTooltip))]
     private bool isParameterPaneExpanded;
 
-    public string ParameterPaneToggleText => IsParameterPaneExpanded ? "收回" : "展开";
+    public string ParameterPaneToggleText => IsParameterPaneExpanded ? "返回列表" : "展开参数";
 
     public string ParameterPaneToggleTooltip => IsParameterPaneExpanded
         ? "收回参数栏，恢复固定宽度"
@@ -241,7 +247,8 @@ public abstract partial class MediaPageViewModelBase : ObservableObject
 
     public virtual IReadOnlySet<string> AcceptedExtensions => MediaExtensions.All;
 
-    private readonly HashSet<string> knownPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MediaFileRowViewModel> rows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim probeSlots = new(4, 4);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DropOverlayVisibility))]
@@ -252,59 +259,119 @@ public abstract partial class MediaPageViewModelBase : ObservableObject
 
     public bool HasFiles => Files.Count > 0;
 
-    public bool CanStart => HasFiles;
+    public QuickPresetBar QuickPresets { get; } = new();
 
-    public string FileCountText => $"{Files.Count} 个文件";
+    public abstract IRelayCommand StartCommand { get; }
 
-    public string ParameterPaneHint => "参数面板（由后续页面任务填充）";
+    public virtual string FileCountText => $"{Files.Count} 个文件";
 
-    public string DropZoneTitle => HasFiles ? "继续添加文件" : EmptyTitle;
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RemoveSelectedCommand))]
+    private MediaFileRowViewModel? selectedRow;
 
-    public string DropZoneHint => HasFiles ? "拖放更多文件到这里，或从本地选择。" : EmptyHint;
+    [RelayCommand(CanExecute = nameof(HasSelection))]
+    private void RemoveSelected()
+    {
+        if (SelectedRow is { } row)
+        {
+            RemoveRow(row);
+        }
+    }
+
+    private bool HasSelection => SelectedRow is not null;
+
+    protected virtual void RemoveRow(MediaFileRowViewModel row) => Files.Remove(row);
 
     public Visibility EmptyStateVisibility => HasFiles ? Visibility.Collapsed : Visibility.Visible;
 
     public Visibility DropOverlayVisibility => IsDropActive ? Visibility.Visible : Visibility.Collapsed;
 
-    public int AddFiles(IEnumerable<string> paths)
+    // Image layout and output planning use full paths. Keep the same spelling for
+    // imported rows, including files supplied with mixed Windows path separators.
+    protected static IEnumerable<string> NormalizeInputPaths(IEnumerable<string> paths)
     {
-        var added = 0;
         foreach (var path in paths)
         {
-            if (string.IsNullOrWhiteSpace(path))
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                yield return Path.GetFullPath(path);
+            }
+        }
+    }
+
+    public virtual int AddFiles(IEnumerable<string> paths)
+    {
+        var added = 0;
+        foreach (var path in NormalizeInputPaths(paths))
+        {
+            if (rows.ContainsKey(path))
             {
                 continue;
             }
 
-            if (!knownPaths.Add(path))
-            {
-                continue;
-            }
-
-            Files.Add(new MediaFileRowViewModel(path));
+            var row = new MediaFileRowViewModel(path);
+            rows.Add(path, row);
+            Files.Add(row);
             added++;
         }
 
         if (added > 0)
         {
-            StatusMessage = $"已添加 {added} 个文件，时长与编码待探测。";
+            StatusMessage = $"已添加 {added} 个文件。";
         }
 
         return added;
     }
 
-    public void SetDropActive(bool active) => IsDropActive = active;
-
-    public void ReportError(string message) => StatusMessage = message;
-
-    [RelayCommand(CanExecute = nameof(CanStart))]
-    private void Start()
+    // Called from the UI thread. A removed row may be reimported under the same path
+    // before its probe returns, so both checks compare the actual row instance.
+    protected async Task ProbeRowAsync(
+        MediaFileRowViewModel row,
+        IMediaProbe probe,
+        Action<MediaFileRowViewModel, MediaInfo> apply,
+        Action<Exception> reportFailure)
     {
-        StatusMessage = "外壳预览：参数和任务队列将在页面任务中接入。";
+        bool IsCurrent() => rows.TryGetValue(row.FullPath, out var current) && ReferenceEquals(current, row);
+
+        await probeSlots.WaitAsync();
+        try
+        {
+            if (!IsCurrent())
+            {
+                return;
+            }
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            // Process startup can block, even when the semaphore was immediately available.
+            var info = await Task.Run(() => probe.ProbeAsync(row.FullPath, timeout.Token), timeout.Token);
+            if (IsCurrent())
+            {
+                // Reuse ffprobe's size instead of statting each input on the UI thread.
+                row.SizeText = MediaFileRowViewModel.FormatSize(info.SizeBytes);
+                apply(row, info);
+            }
+        }
+        catch (Exception exception)
+        {
+            if (IsCurrent())
+            {
+                reportFailure(exception);
+            }
+        }
+        finally
+        {
+            probeSlots.Release();
+        }
     }
 
+    public void SetDropActive(bool active) => IsDropActive = active;
+
+    public virtual void ReportError(string message) => StatusMessage = message;
+
     [RelayCommand]
-    private void Clear()
+    private void Clear() => ClearFiles();
+
+    protected virtual void ClearFiles()
     {
         Files.Clear();
         StatusMessage = "就绪";
@@ -317,22 +384,24 @@ public abstract partial class MediaPageViewModelBase : ObservableObject
     {
         if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            knownPaths.Clear();
+            SelectedRow = null;
+            rows.Clear();
         }
-        else if (e.OldItems is not null)
+        else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is not null)
         {
             foreach (var item in e.OldItems.OfType<MediaFileRowViewModel>())
             {
-                knownPaths.Remove(item.FullPath);
+                if (ReferenceEquals(SelectedRow, item))
+                {
+                    SelectedRow = null;
+                }
+
+                rows.Remove(item.FullPath);
             }
         }
 
         OnPropertyChanged(nameof(HasFiles));
-        OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(FileCountText));
         OnPropertyChanged(nameof(EmptyStateVisibility));
-        OnPropertyChanged(nameof(DropZoneTitle));
-        OnPropertyChanged(nameof(DropZoneHint));
-        StartCommand.NotifyCanExecuteChanged();
     }
 }

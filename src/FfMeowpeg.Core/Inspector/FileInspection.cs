@@ -81,6 +81,9 @@ public sealed record FileInspection(
     IReadOnlyList<InspectionProgram> Programs,
     IReadOnlyList<string> Diagnostics)
 {
+    /// <summary>Time in the external process, including startup and reading its output.</summary>
+    public TimeSpan? ProbeDuration { get; init; }
+
     public int VideoStreamCount => Streams.Count(stream => stream.Kind == MediaStreamKind.Video);
 
     public int ImageStreamCount => Streams.Count(stream => stream.Kind == MediaStreamKind.Image);

@@ -6,4 +6,5 @@ public sealed record JobDefinition(
     string OutputPath,
     IReadOnlyList<string> Arguments,
     string? PresetName = null,
-    int Priority = 0);
+    int Priority = 0,
+    TimeSpan? ExpectedDuration = null);

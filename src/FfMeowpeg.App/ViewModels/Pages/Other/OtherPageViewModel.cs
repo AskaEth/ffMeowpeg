@@ -7,7 +7,6 @@ using FfMeowpeg.App.Services;
 using FfMeowpeg.App.ViewModels.Pages;
 using FfMeowpeg.Core.Contracts;
 using FfMeowpeg.Core.Other;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -19,7 +18,9 @@ public enum OtherOperation
     Remux,
     ImageSequence,
     Repair,
-    Metadata
+    Metadata,
+    Snapshot,
+    AudioConcat,
 }
 
 public sealed record OtherOperationOption(
@@ -29,7 +30,17 @@ public sealed record OtherOperationOption(
     string FileFilterText,
     IReadOnlyList<string> FileTypeFilters)
 {
-    public override string ToString() => Label;
+    public string Glyph => Operation switch
+    {
+        OtherOperation.Subtitle => "\uE7F0",
+        OtherOperation.Snapshot => "\uE722",
+        OtherOperation.AudioConcat => "\uE8D6",
+        OtherOperation.ImageSequence => "\uE8B9",
+        OtherOperation.Remux => "\uE8AB",
+        OtherOperation.Repair => "\uE90F",
+        OtherOperation.Metadata => "\uE70F",
+        _ => "\uE71D",
+    };
 }
 
 public sealed record SubtitleFormatOption(SubtitleFormat Format, string Label)
@@ -61,44 +72,58 @@ public sealed record OutputPreviewItem(string SourcePath, string RelativePath, s
 }
 
 /// <summary>
-/// Other page state: the operation selector, its parameter panels, the argv preview and the
+/// A workspace for one tool, including its parameter panel, the argv preview and the
 /// enqueue/progress loop. Output paths are resolved here (including directory mirroring); conflict
 /// renaming and the temporary file stay with the core output planner.
 /// </summary>
 public sealed partial class OtherPageViewModel : MediaPageViewModelBase
 {
-    private static readonly IReadOnlyList<OtherOperationOption> Operations =
+    internal static IReadOnlyList<OtherOperationOption> Operations { get; } =
     [
         new(
             OtherOperation.Subtitle,
-            "字幕转换",
-            "SRT / ASS / WebVTT 互转，时间轴平移与缩放，合并多条字幕或截取时间段。",
+            "字幕",
+            "转换字幕格式、调整时间轴、截取片段或合并多轨字幕。",
             "支持 .srt .ass .ssa .vtt .webvtt",
             [".srt", ".ass", ".ssa", ".vtt", ".webvtt"]),
         new(
             OtherOperation.Remux,
             "混流 / 解封装",
-            "任意容器互转与轨道选择；全部流复制，元数据、章节与 faststart 可选。",
+            "更换封装格式，选择保留的视频、音频和字幕轨。",
             "支持 .mkv .mp4 .mov .m4v .ts .webm .avi .flv",
             [".mkv", ".mp4", ".mov", ".m4v", ".ts", ".m2ts", ".webm", ".avi", ".flv"]),
         new(
             OtherOperation.ImageSequence,
-            "图像序列",
-            "image2 序列合成视频；选择一个带编号的帧即可自动生成模式。",
+            "序列合成视频",
+            "选择带编号的首帧，按指定帧率合成视频。",
             "支持 .png .jpg .jpeg .bmp .tif .tiff .webp",
             [".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"]),
         new(
             OtherOperation.Repair,
             "损坏修复",
-            "容错解码、丢弃损坏包并重建时间戳；可流复制或重编码。",
+            "重建时间戳或丢弃损坏的数据包，尝试恢复播放。",
             "支持 .mkv .mp4 .mov .ts .avi .flv .webm .wmv .mpg",
             [".mkv", ".mp4", ".mov", ".m4v", ".ts", ".m2ts", ".avi", ".flv", ".webm", ".wmv", ".mpg", ".mpeg"]),
         new(
             OtherOperation.Metadata,
             "元数据编辑",
-            "以流复制方式改写标题、作者等标签，可清空原有元数据。",
+            "批量修改标题、作者和专辑，或清除原有标签。",
             "支持 .mkv .mp4 .mov .m4a .mp3 .flac .opus .ogg",
             [".mkv", ".mp4", ".mov", ".m4a", ".mp3", ".flac", ".opus", ".ogg", ".oga"]),
+        new(
+            OtherOperation.Snapshot,
+            "视频截图",
+            "指定时间点，批量提取 PNG 或 JPEG 画面。",
+            "支持 FFprobe 能识别视频流的本地文件",
+            ["*"]),
+        new(
+            OtherOperation.AudioConcat,
+            "音频拼接",
+            "调整音视频片段顺序，合成一条音轨。",
+            "支持常见音视频格式，每个文件取第一条音轨",
+            MediaExtensions.Audio.Concat(MediaExtensions.Video)
+                .Concat(["aif", "ape", "caf", "mka", "oga", "ac3"])
+                .Select(extension => "." + extension).ToArray()),
     ];
 
     private static readonly IReadOnlyList<SubtitleFormatOption> SubtitleFormats =
@@ -127,10 +152,8 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
     private readonly IJobQueue jobQueue;
     private readonly IMediaProbe mediaProbe;
     private readonly IProgressAggregator progressAggregator;
-    private readonly DispatcherQueue dispatcher;
     private readonly Dictionary<string, MediaInfo> mediaInfos = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Guid, IReadOnlyList<MediaFileRowViewModel>> jobRows = [];
-    private readonly HashSet<string> probedPaths = new(StringComparer.OrdinalIgnoreCase);
 
     private string? mirrorRoot;
     private string? outputDirectoryWarning;
@@ -138,34 +161,33 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
     private bool mirrorPreferenceSetByUser;
     private bool remuxContainerIsMp4Family;
 
-    public OtherPageViewModel(
+    internal OtherPageViewModel(
         IJobQueue jobQueue,
         IMediaProbe mediaProbe,
         IProgressAggregator progressAggregator,
         ISettingsService settingsService,
-        DispatcherQueue dispatcher)
+        OtherOperationOption operation)
         : base(
             settingsService,
-            "其他",
-            "字幕转换、混流、图像序列、损坏修复与元数据编辑。",
-            "\uE7C3",
-            "尚未导入文件",
-            "把字幕或媒体文件拖到窗口，或从本地选择文件。",
+            operation.Label,
+            operation.Description,
+            operation.Glyph,
+            "拖入文件或文件夹",
+            operation.FileFilterText,
             "选择文件")
     {
         this.jobQueue = jobQueue ?? throw new ArgumentNullException(nameof(jobQueue));
         this.mediaProbe = mediaProbe ?? throw new ArgumentNullException(nameof(mediaProbe));
         this.progressAggregator = progressAggregator ?? throw new ArgumentNullException(nameof(progressAggregator));
-        this.dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        SelectedOperation = operation;
 
         Files.CollectionChanged += OnFilesChanged;
-        progressAggregator.JobProgressChanged += OnJobProgressChanged;
         PropertyChanged += OnViewModelPropertyChanged;
         UpdateMirrorState();
         UpdateCommandPreview();
     }
 
-    public IReadOnlyList<OtherOperationOption> OperationOptions => Operations;
+    public OtherOperationOption SelectedOperation { get; }
 
     public IReadOnlyList<SubtitleFormatOption> SubtitleFormatOptions => SubtitleFormats;
 
@@ -175,13 +197,13 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
 
     public IReadOnlyList<RepairModeOption> RepairModeOptions => RepairModes;
 
-    /// <summary>
-    /// The shared Start button binds <c>StartCommand</c>; hiding the shell placeholder makes it enqueue
-    /// the other-page jobs instead of showing the preview message.
-    /// </summary>
-    public new IRelayCommand StartCommand => EnqueueCommand;
+    public override IRelayCommand StartCommand => EnqueueCommand;
 
-    public bool CanEnqueue => HasFiles && !IsBusy;
+    public bool CanEnqueue => HasFiles && !IsBusy && pendingToolProbes.Count == 0
+        && (SelectedOperation.Operation != OtherOperation.AudioConcat || Files.Count >= 2);
+
+    public override IReadOnlySet<string> AcceptedExtensions =>
+        CurrentFileTypeFilters.Select(extension => extension.TrimStart('.')).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<string> CurrentFileTypeFilters => SelectedOperation.FileTypeFilters;
 
@@ -209,9 +231,6 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
 
     public Visibility TrimOptionsVisibility =>
         EnableSubtitleTrim ? Visibility.Visible : Visibility.Collapsed;
-
-    [ObservableProperty]
-    private OtherOperationOption selectedOperation = Operations[0];
 
     [ObservableProperty]
     private SubtitleFormatOption selectedSubtitleFormat = SubtitleFormats[0];
@@ -339,29 +358,6 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
     [ObservableProperty]
     private InfoBarSeverity errorSeverity = InfoBarSeverity.Error;
 
-    /// <summary>Adds files picked through the operation-specific filter of the parameter panel.</summary>
-    public void AddFilesForOperation(IEnumerable<string> paths)
-    {
-        ArgumentNullException.ThrowIfNull(paths);
-        var incoming = paths.Where(path => !string.IsNullOrWhiteSpace(path)).ToList();
-        if (incoming.Count == 0)
-        {
-            return;
-        }
-
-        var accepted = incoming.Where(IsSupported).ToList();
-        var rejected = incoming.Count - accepted.Count;
-        AddFiles(accepted);
-
-        if (rejected > 0)
-        {
-            ShowError(
-                InfoBarSeverity.Warning,
-                "已按操作类型过滤",
-                $"当前操作只接受 {SelectedOperation.FileFilterText}，已跳过 {rejected} 个文件。");
-        }
-    }
-
     public void ShowError(InfoBarSeverity severity, string title, string message)
     {
         ErrorSeverity = severity;
@@ -390,7 +386,12 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
             var supported = new List<MediaFileRowViewModel>();
             foreach (var row in rows)
             {
-                if (IsSupported(row.FullPath))
+                if (SelectedOperation.Operation == OtherOperation.Snapshot && SnapshotIssue(row) is { } issue)
+                {
+                    row.StatusText = issue;
+                    skipped.Add($"{row.FileName}：{issue}");
+                }
+                else if (IsSupported(row.FullPath))
                 {
                     supported.Add(row);
                 }
@@ -405,12 +406,19 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
                 ShowError(
                     InfoBarSeverity.Error,
                     "没有可处理的文件",
-                    $"当前操作只接受 {SelectedOperation.FileFilterText}。");
+                    SelectedOperation.Operation == OtherOperation.Snapshot
+                        ? skipped[0]
+                        : $"当前操作只接受 {SelectedOperation.FileFilterText}。");
                 StatusMessage = "没有任务入队。";
                 return;
             }
 
-            if (ResolveOutputDirectory(rows.FirstOrDefault()?.FullPath).Warning is { } outputWarning)
+            if (SelectedOperation.Operation == OtherOperation.AudioConcat && skipped.Count > 0)
+            {
+                throw new ArgumentException($"不支持拼接 {skipped[0]}，请先移除该文件。");
+            }
+
+            if (ResolveOutputDirectory(supported[0].FullPath).Warning is { } outputWarning)
             {
                 ShowError(InfoBarSeverity.Warning, "输出目录已回退", outputWarning);
             }
@@ -424,7 +432,8 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
                         job.Kind,
                         job.Rows[0].FullPath,
                         job.Plan.OutputPath,
-                        job.Plan.Arguments));
+                        job.Plan.Arguments,
+                        ExpectedDuration: job.ExpectedDuration));
                     jobRows[jobId] = job.Rows;
                     foreach (var row in job.Rows)
                     {
@@ -453,6 +462,8 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
         {
             ShowError(InfoBarSeverity.Error, "参数无效", exception.Message);
+            StatusMessage = "没有任务入队。";
+            return;
         }
         finally
         {
@@ -464,7 +475,9 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
             ShowError(
                 InfoBarSeverity.Warning,
                 "部分文件已跳过",
-                $"当前操作只接受 {SelectedOperation.FileFilterText}，跳过 {skipped.Count} 个文件。");
+                SelectedOperation.Operation == OtherOperation.Snapshot
+                    ? $"跳过 {skipped.Count} 个文件。{skipped[0]}"
+                    : $"当前操作只接受 {SelectedOperation.FileFilterText}，跳过 {skipped.Count} 个文件。");
         }
 
         if (failures.Count > 0)
@@ -475,7 +488,11 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
         StatusMessage = queued > 0 ? $"已入队 {queued} 个任务。" : "没有任务入队。";
     }
 
-    private sealed record PlannedJob(OtherJobPlan Plan, IReadOnlyList<MediaFileRowViewModel> Rows, MediaKind Kind);
+    private sealed record PlannedJob(
+        OtherJobPlan Plan,
+        IReadOnlyList<MediaFileRowViewModel> Rows,
+        MediaKind Kind,
+        TimeSpan? ExpectedDuration = null);
 
     private IReadOnlyList<PlannedJob> BuildJobs(IReadOnlyList<MediaFileRowViewModel> rows)
     {
@@ -501,6 +518,10 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
                 return rows.Select(BuildRepairJob).ToList();
             case OtherOperation.Metadata:
                 return rows.Select(BuildMetadataJob).ToList();
+            case OtherOperation.Snapshot:
+                return rows.Select(BuildSnapshotJob).ToList();
+            case OtherOperation.AudioConcat:
+                return [BuildAudioConcatJob(rows)];
             default:
                 throw new ArgumentOutOfRangeException(
                     nameof(rows),
@@ -724,6 +745,11 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
 
     private bool IsSupported(string path)
     {
+        if (SelectedOperation.Operation == OtherOperation.Snapshot)
+        {
+            return !string.IsNullOrWhiteSpace(path);
+        }
+
         var extension = Path.GetExtension(path);
         return SelectedOperation.FileTypeFilters.Any(filter =>
             string.Equals(filter, extension, StringComparison.OrdinalIgnoreCase));
@@ -779,6 +805,13 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
 
     private void UpdateMirrorState()
     {
+        if (SelectedOperation.Operation == OtherOperation.AudioConcat)
+        {
+            PreserveSubdirectories = false;
+            MirrorHint = "只生成一个文件。输出目录留空时使用第一段素材所在的目录。";
+            return;
+        }
+
         try
         {
             var paths = Files.Select(file => file.FullPath).ToList();
@@ -850,9 +883,18 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
 
     private void OnFilesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is not null)
+        {
+            foreach (var row in e.OldItems.OfType<MediaFileRowViewModel>())
+            {
+                pendingToolProbes.Remove(row);
+                mediaInfos.Remove(row.FullPath);
+            }
+        }
+
         if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            probedPaths.Clear();
+            pendingToolProbes.Clear();
             mediaInfos.Clear();
             jobRows.Clear();
         }
@@ -861,8 +903,14 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
         {
             foreach (var item in e.NewItems)
             {
-                if (item is MediaFileRowViewModel row && probedPaths.Add(row.FullPath))
+                if (item is MediaFileRowViewModel row)
                 {
+                    if (SelectedOperation.Operation is OtherOperation.Snapshot or OtherOperation.AudioConcat)
+                    {
+                        pendingToolProbes.Add(row);
+                        row.StatusText = "探测中…";
+                    }
+
                     _ = ProbeAsync(row);
                 }
             }
@@ -871,39 +919,48 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
         UpdateSequencePattern();
         UpdateMirrorState();
         RefreshRemuxTracks();
+        NotifyConcatOrderChanged();
         EnqueueCommand.NotifyCanExecuteChanged();
         UpdateCommandPreview();
     }
 
-    private async Task ProbeAsync(MediaFileRowViewModel row)
-    {
-        try
+    private Task ProbeAsync(MediaFileRowViewModel row) =>
+        ProbeRowAsync(row, mediaProbe, ApplyProbe, exception =>
         {
-            var info = await mediaProbe.ProbeAsync(row.FullPath);
-            dispatcher.TryEnqueue(() => ApplyProbe(row, info));
-        }
-        catch (Exception exception)
-        {
-            dispatcher.TryEnqueue(() =>
-            {
-                row.DurationText = "—";
-                row.CodecText = "探测失败";
-                row.StatusText = "探测失败";
-                StatusMessage = $"无法探测 {row.FileName}：{exception.Message}";
-            });
-        }
-    }
+            row.DurationText = "—";
+            row.CodecText = "探测失败";
+            row.StatusText = "探测失败";
+            pendingToolProbes.Remove(row);
+            EnqueueCommand.NotifyCanExecuteChanged();
+            StatusMessage = $"无法探测 {row.FileName}：{exception.Message}";
+            UpdateCommandPreview();
+        });
 
     private void ApplyProbe(MediaFileRowViewModel row, MediaInfo info)
     {
         mediaInfos[row.FullPath] = info;
         row.DurationText = FormatDuration(info.Duration);
 
-        var stream = info.Streams?.FirstOrDefault();
+        if (pendingToolProbes.Remove(row))
+        {
+            EnqueueCommand.NotifyCanExecuteChanged();
+        }
+
+        var stream = SelectedOperation.Operation switch
+        {
+            OtherOperation.Snapshot => info.Streams?.FirstOrDefault(item => item.Kind == MediaStreamKind.Video),
+            OtherOperation.AudioConcat => info.Streams?.FirstOrDefault(item => item.Kind == MediaStreamKind.Audio),
+            _ => info.Streams?.FirstOrDefault(),
+        };
         if (stream is null)
         {
             row.CodecText = string.IsNullOrWhiteSpace(info.FormatName) ? "—" : info.FormatName;
-            row.StatusText = "待处理";
+            row.StatusText = SelectedOperation.Operation switch
+            {
+                OtherOperation.Snapshot => "无视频流",
+                OtherOperation.AudioConcat => "无音轨",
+                _ => "待处理",
+            };
         }
         else
         {
@@ -925,6 +982,11 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
     /// </summary>
     private void RefreshRemuxTracks()
     {
+        if (SelectedOperation.Operation != OtherOperation.Remux)
+        {
+            return;
+        }
+
         var previous = RemuxTracks
             .Where(track => track.IsSelected)
             .Select(track => track.StreamIndex)
@@ -973,12 +1035,7 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
         _ => "流",
     };
 
-    private void OnJobProgressChanged(object? sender, JobProgress progress)
-    {
-        dispatcher.TryEnqueue(() => ApplyJobProgress(progress));
-    }
-
-    private void ApplyJobProgress(JobProgress progress)
+    internal void ApplyJobProgress(JobProgress progress)
     {
         if (!jobRows.TryGetValue(progress.JobId, out var rows))
         {
@@ -1006,6 +1063,10 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
         switch (e.PropertyName)
         {
             case nameof(CommandPreview):
+            case nameof(HasFiles):
+            case nameof(FileCountText):
+            case nameof(EmptyStateVisibility):
+            case nameof(StatusMessage):
             case nameof(OutputPreviews):
             case nameof(ErrorTitle):
             case nameof(ErrorMessage):
@@ -1025,14 +1086,12 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
             case nameof(CurrentFileFilterText):
             case nameof(CurrentFileTypeFilters):
                 return;
+            case nameof(SelectedRow):
+                NotifyConcatOrderChanged();
+                return;
             case nameof(IsBusy):
                 EnqueueCommand.NotifyCanExecuteChanged();
                 return;
-        }
-
-        if (e.PropertyName == nameof(SelectedOperation))
-        {
-            UpdateSequencePattern();
         }
 
         UpdateCommandPreview();
@@ -1049,7 +1108,25 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
                 return;
             }
 
+            if (pendingToolProbes.Count > 0)
+            {
+                OutputPreviews = [];
+                CommandPreview = "正在读取媒体信息…";
+                return;
+            }
+
             var rows = Files.ToList();
+            if (SelectedOperation.Operation == OtherOperation.Snapshot)
+            {
+                rows.RemoveAll(row => SnapshotIssue(row) is not null);
+                if (rows.Count == 0)
+                {
+                    CommandPreview = SnapshotIssue(Files[0]) ?? "没有可用的视频画面。";
+                    OutputPreviews = [];
+                    return;
+                }
+            }
+
             var jobs = BuildJobs(rows);
             OutputPreviews = BuildOutputPreviews(rows);
             var preview = jobs.Count == 0
@@ -1106,6 +1183,17 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
             return [new OutputPreviewItem($"合并 {rows.Count} 个字幕文件", RelativeFor(rows[0].FullPath), output)];
         }
 
+        if (SelectedOperation.Operation == OtherOperation.AudioConcat)
+        {
+            if (rows.Count < 2)
+            {
+                return [];
+            }
+
+            var first = rows[0].FullPath;
+            return [new OutputPreviewItem($"拼接 {rows.Count} 条音轨", RelativeFor(first), ConcatOutputPath(first))];
+        }
+
         var items = new List<OutputPreviewItem>(rows.Count);
         foreach (var row in rows)
         {
@@ -1128,6 +1216,7 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
             OtherOperation.Remux => ("_remux", SelectedRemuxContainer.Container.Extension),
             OtherOperation.Repair => ("_fixed", OutputExtensionFor(sourcePath)),
             OtherOperation.Metadata => ("_tagged", OutputExtensionFor(sourcePath)),
+            OtherOperation.Snapshot => SnapshotOutputSuffix(),
             _ => ("", OutputExtensionFor(sourcePath)),
         };
 
@@ -1155,20 +1244,6 @@ public sealed partial class OtherPageViewModel : MediaPageViewModelBase
         argument.Contains(' ') || argument.Contains('"')
             ? "\"" + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + "\""
             : argument;
-
-    partial void OnSelectedOperationChanged(OtherOperationOption value)
-    {
-        OnPropertyChanged(nameof(SubtitlePanelVisibility));
-        OnPropertyChanged(nameof(RemuxPanelVisibility));
-        OnPropertyChanged(nameof(SequencePanelVisibility));
-        OnPropertyChanged(nameof(RepairPanelVisibility));
-        OnPropertyChanged(nameof(MetadataPanelVisibility));
-        OnPropertyChanged(nameof(CurrentFileFilterText));
-        OnPropertyChanged(nameof(CurrentFileTypeFilters));
-        UpdateSequencePattern();
-        RefreshRemuxTracks();
-        UpdateCommandPreview();
-    }
 
     partial void OnSelectedRemuxContainerChanged(RemuxContainerOption value)
     {

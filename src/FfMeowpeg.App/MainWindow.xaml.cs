@@ -21,8 +21,8 @@ namespace FfMeowpeg.App;
 
 public sealed partial class MainWindow : Window
 {
-    private const int MinWindowWidth = 1024;
-    private const int MinWindowHeight = 700;
+    private const int MinWindowWidth = 760;
+    private const int MinWindowHeight = 500;
     private static readonly TimeSpan AbortTimeout = TimeSpan.FromSeconds(5);
 
     private readonly MainWindowViewModel viewModel;
@@ -40,7 +40,7 @@ public sealed partial class MainWindow : Window
         VideoPageViewModel videoPageViewModel,
         AudioPageViewModel audioPageViewModel,
         ImagePageViewModel imagePageViewModel,
-        OtherPageViewModel otherPageViewModel,
+        ToolboxViewModel toolbox,
         InspectorPageViewModel inspectorPageViewModel,
         SettingsViewModel settingsViewModel,
         ISettingsService settingsService,
@@ -59,7 +59,8 @@ public sealed partial class MainWindow : Window
             ["video"] = (typeof(VideoPage), videoPageViewModel),
             ["audio"] = (typeof(AudioPage), audioPageViewModel),
             ["image"] = (typeof(ImagePage), imagePageViewModel),
-            ["other"] = (typeof(OtherPage), otherPageViewModel),
+            ["subtitle"] = (typeof(OtherPage), toolbox.Subtitle),
+            ["toolbox"] = (typeof(ToolboxPage), toolbox),
             ["inspector"] = (typeof(InspectorPage), inspectorPageViewModel),
         };
 
@@ -84,7 +85,7 @@ public sealed partial class MainWindow : Window
         themeService.ModeChanged += OnThemeModeChanged;
         ApplyTheme();
 
-        AppWindow.Resize(new SizeInt32(1280, 800));
+        FitWindow(initial: true);
         AppWindow.Changed += OnAppWindowChanged;
         AppWindow.Closing += OnAppWindowClosing;
         RootLayout.Loaded += OnRootLoaded;
@@ -116,14 +117,27 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnNavigationItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        // Re-invoking the selected sidebar item does not raise SelectionChanged.
+        if (args.InvokedItemContainer?.Tag is "toolbox" && ContentFrame.Content is OtherPage tool)
+        {
+            tool.ReturnToToolbox();
+        }
+    }
+
     private void Navigate(Type pageType, object pageViewModel)
     {
-        if (ContentFrame.CurrentSourcePageType == pageType)
+        // The subtitle page and toolbox details use the same page type with different workspaces.
+        if (ContentFrame.CurrentSourcePageType == pageType
+            && ContentFrame.Content is Page page
+            && ReferenceEquals(page.DataContext, pageViewModel))
         {
             return;
         }
 
         ContentFrame.Navigate(pageType, pageViewModel, new EntranceNavigationTransitionInfo());
+        ContentFrame.BackStack.Clear();
     }
 
     private void OnThemeModeChanged(object? sender, EventArgs e) => ApplyTheme();
@@ -163,46 +177,54 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnRootLoaded(object sender, RoutedEventArgs e)
-    {
-        var scale = RootLayout.XamlRoot?.RasterizationScale ?? 1.0;
-        var minWidth = ToPixels(MinWindowWidth, scale);
-        var minHeight = ToPixels(MinWindowHeight, scale);
-
-        var size = AppWindow.Size;
-        if (size.Width < minWidth || size.Height < minHeight)
-        {
-            ResizeWindow(Math.Max(size.Width, minWidth), Math.Max(size.Height, minHeight));
-        }
-    }
+    private void OnRootLoaded(object sender, RoutedEventArgs e) => FitWindow(initial: false);
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (!args.DidSizeChange || resizing)
+        if (args.DidSizeChange && !resizing)
+        {
+            FitWindow(initial: false);
+        }
+    }
+
+    private void FitWindow(bool initial)
+    {
+        if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State != OverlappedPresenterState.Restored)
         {
             return;
         }
 
         var scale = RootLayout.XamlRoot?.RasterizationScale ?? 1.0;
-        var minWidth = ToPixels(MinWindowWidth, scale);
-        var minHeight = ToPixels(MinWindowHeight, scale);
-        var size = sender.Size;
-        var width = Math.Max(size.Width, minWidth);
-        var height = Math.Max(size.Height, minHeight);
-        if (width == size.Width && height == size.Height)
+        var size = AppWindow.Size;
+        var width = Math.Max(initial ? 1280 : size.Width, ToPixels(MinWindowWidth, scale));
+        var height = Math.Max(initial ? 800 : size.Height, ToPixels(MinWindowHeight, scale));
+        if (!initial && width == size.Width && height == size.Height)
         {
             return;
         }
 
-        ResizeWindow(width, height);
-    }
-
-    private void ResizeWindow(int width, int height)
-    {
+        // WorkArea is in physical pixels. At high DPI even the logical minimum can exceed it.
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)?.WorkArea;
         resizing = true;
         try
         {
-            AppWindow.Resize(new SizeInt32(width, height));
+            if (area is { Width: > 0, Height: > 0 } bounds)
+            {
+                width = Math.Min(width, bounds.Width);
+                height = Math.Min(height, bounds.Height);
+                if (initial)
+                {
+                    AppWindow.MoveAndResize(new RectInt32(
+                        bounds.X + (bounds.Width - width) / 2, bounds.Y + (bounds.Height - height) / 2,
+                        width, height));
+                    return;
+                }
+            }
+
+            if (width != size.Width || height != size.Height)
+            {
+                AppWindow.Resize(new SizeInt32(width, height));
+            }
         }
         finally
         {

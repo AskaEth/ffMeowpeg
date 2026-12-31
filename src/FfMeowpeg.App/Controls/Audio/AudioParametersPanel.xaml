@@ -5,12 +5,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FfMeowpeg.App.Controls">
 
-    <StackPanel Spacing="12">
-        <TextBlock Text="参数" Style="{ThemeResource SubtitleTextBlockStyle}" />
-
-        <controls:ResponsiveColumnsPanel>
+    <controls:ResponsiveColumnsPanel MinColumnWidth="320" ColumnSpacing="14" RowSpacing="10">
+        <Expander Header="格式与编码" IsExpanded="True"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="12">
-                <TextBlock Text="编码" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                 <ComboBox
                     Header="输出格式"
                     DisplayMemberPath="Label"
@@ -19,15 +17,23 @@
                     SelectedItem="{Binding SelectedFormat, Mode=TwoWay}" />
                 <ToggleSwitch
                     Header="VBR 可变码率"
+                    Visibility="{Binding BitrateModeVisibility}"
                     IsOn="{Binding IsVbr, Mode=TwoWay}" />
                 <NumberBox
                     Header="码率 (kbps)"
+                    AutomationProperties.Name="码率 (kbps)"
+                    IsEnabled="{Binding BitrateEnabled}"
                     Maximum="512"
                     Minimum="8"
                     SmallChange="8"
-                    Value="{Binding BitrateKbps, Mode=TwoWay}" />
+                    Value="{Binding DisplayedBitrate, Mode=TwoWay}" />
+                <TextBlock
+                    Text="无损编码无需设置目标码率，实际码率由格式、采样参数和音频内容决定。"
+                    Visibility="{Binding LosslessHintVisibility}"
+                    Style="{StaticResource PageDescription}" />
                 <NumberBox
                     Header="VBR 质量 (0 最好，9 最小)"
+                    Visibility="{Binding VbrQualityVisibility}"
                     Maximum="9"
                     Minimum="0"
                     SmallChange="1"
@@ -52,9 +58,11 @@
                     ItemsSource="{Binding BitDepthOptions, Mode=OneWay}"
                     SelectedItem="{Binding SelectedBitDepth, Mode=TwoWay}" />
             </StackPanel>
+        </Expander>
 
+        <Expander Header="输出位置" IsExpanded="False"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="12">
-                <TextBlock Text="输出位置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                 <ToggleSwitch
                     AutomationProperties.Name="使用全局路径"
                     Header="使用全局路径"
@@ -92,9 +100,11 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap" />
             </StackPanel>
+        </Expander>
 
+        <Expander Header="响度标准化" IsExpanded="False"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="12">
-                <TextBlock Text="响度" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                 <ComboBox
                     Header="响度标准化"
                     DisplayMemberPath="Label"
@@ -114,9 +124,11 @@
                     SmallChange="0.1"
                     Value="{Binding TruePeakDb, Mode=TwoWay}" />
             </StackPanel>
+        </Expander>
 
+        <Expander Header="剪辑与音轨" IsExpanded="False"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="12">
-                <TextBlock Text="剪辑" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                 <ToggleSwitch
                     Header="启用裁剪"
                     IsOn="{Binding EnableTrim, Mode=TwoWay}" />
@@ -142,9 +154,11 @@
                     SmallChange="1"
                     Value="{Binding AudioStreamIndex, Mode=TwoWay}" />
             </StackPanel>
+        </Expander>
 
+        <Expander Header="音效与变速" IsExpanded="False"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="12">
-                <TextBlock Text="处理" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                 <ToggleSwitch Header="降噪 (afftdn)" IsOn="{Binding EnableDenoise, Mode=TwoWay}" />
                 <ToggleSwitch Header="高通滤波" IsOn="{Binding EnableHighPass, Mode=TwoWay}" />
                 <NumberBox
@@ -197,7 +211,9 @@
                     SmallChange="0.1"
                     Value="{Binding FadeOutSeconds, Mode=TwoWay}" />
             </StackPanel>
+        </Expander>
 
+        <Border Style="{StaticResource WorkspaceCard}" Padding="14">
             <StackPanel Spacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <ProgressRing
@@ -214,9 +230,11 @@
                     AcceptsReturn="True"
                     IsReadOnly="True"
                     MinHeight="96"
+                    MaxHeight="220"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto"
                     Text="{Binding CommandPreview, Mode=OneWay}"
                     TextWrapping="Wrap" />
             </StackPanel>
-        </controls:ResponsiveColumnsPanel>
-    </StackPanel>
+        </Border>
+    </controls:ResponsiveColumnsPanel>
 </UserControl>

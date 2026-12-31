@@ -4,12 +4,26 @@ using FfMeowpeg.Core.Contracts;
 using FfMeowpeg.Core.Inspector;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace FfMeowpeg.App.ViewModels.Pages.Inspector;
 
 public sealed record InspectorKeyValue(string Label, string Value);
 
-public sealed record InspectorStreamView(string Title, IReadOnlyList<InspectorKeyValue> Fields);
+public sealed record InspectorStreamView(
+    string Glyph,
+    string Title,
+    string Codec,
+    string? Encoder,
+    IReadOnlyList<InspectorKeyValue> Fields,
+    IReadOnlyList<InspectorKeyValue> Metadata)
+{
+    public Visibility EncoderVisibility => Encoder is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility MetadataVisibility => Metadata.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string MetadataTitle => $"轨道标签与附加数据（{Metadata.Count}）";
+}
 
 public sealed record InspectorChapterView(string Title, string TimeRange, string Tags)
 {
@@ -29,38 +43,101 @@ public sealed partial class InspectionDetailViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(inspection);
         ArgumentNullException.ThrowIfNull(dispatcher);
 
+        FilePath = inspection.Path;
+        Container = InspectorFormatting.DescribeContainer(inspection.Format);
+        Metrics = BuildMetrics(inspection);
         OverviewItems = BuildOverview(inspection);
-        VideoStreams = BuildStreams(
-            inspection,
-            stream => stream.Kind is MediaStreamKind.Video or MediaStreamKind.Image);
-        AudioStreams = BuildStreams(inspection, stream => stream.Kind == MediaStreamKind.Audio);
-        OtherStreams = BuildStreams(
-            inspection,
-            stream => stream.Kind is MediaStreamKind.Subtitle
-                or MediaStreamKind.Data
-                or MediaStreamKind.Attachment
-                or MediaStreamKind.Unknown);
+        var multipleVideos = inspection.VideoStreamCount > 1;
+        Streams = inspection.Streams.Select(stream => BuildStream(stream, multipleVideos)).ToList();
+        StreamSummary = string.Join("   ·   ", inspection.Streams
+            .GroupBy(stream => stream.Kind)
+            .Select(group => $"{InspectorFormatting.KindLabel(group.Key)} {group.Count()}"));
+        Diagnostics = InspectionDisplay.HasNothingToInspect(inspection)
+            ? string.Empty // Failed rows already show these messages in their error bar.
+            : InspectionDisplay.DescribeDiagnostics(inspection);
         Chapters = inspection.Chapters
             .Select(chapter => new InspectorChapterView(
                 string.IsNullOrWhiteSpace(chapter.Title) ? $"#{chapter.Id}" : $"#{chapter.Id} · {chapter.Title}",
                 InspectorFormatting.FormatTimeRange(chapter.Start, chapter.End),
                 InspectorFormatting.FormatTags(chapter.Tags)))
             .ToList();
-        TagItems = inspection.Format.Tags is { Count: > 0 } tags
-            ? tags.Select(tag => new InspectorKeyValue(tag.Key, InspectorFormatting.Sanitize(tag.Value))).ToList()
-            : [];
+        TagItems = BuildTags(inspection.Format.Tags);
 
         RawJson = inspection.RawJson;
         _ = BuildTreeAsync(inspection, dispatcher);
     }
 
+    private CancellationTokenSource? coverLoad;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CoverVisibility))]
+    private BitmapImage? cover;
+
+    public Visibility CoverVisibility => Cover is null ? Visibility.Collapsed : Visibility.Visible;
+
+    // Only the expanded row requests artwork. Keep a successful thumbnail for re-expansion.
+    internal async Task LoadCoverAsync(FileInspection inspection, AudioCoverReader reader)
+    {
+        if (Cover is not null || coverLoad is not null || AudioCoverReader.SelectStream(inspection) is null)
+        {
+            return;
+        }
+
+        using var request = new CancellationTokenSource();
+        coverLoad = request;
+        var token = request.Token;
+        try
+        {
+            var png = await Task.Run(() => reader.ReadAsync(inspection, token), token);
+            if (png is null || token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            using var bytes = new MemoryStream(png, writable: false);
+            using var stream = bytes.AsRandomAccessStream();
+            var thumbnail = new BitmapImage();
+            await thumbnail.SetSourceAsync(stream);
+            if (!token.IsCancellationRequested)
+            {
+                Cover = thumbnail;
+            }
+        }
+        catch (Exception)
+        {
+            // An unavailable or invalid cover must not hide the file's inspection results.
+        }
+        finally
+        {
+            if (ReferenceEquals(coverLoad, request))
+            {
+                coverLoad = null;
+            }
+        }
+    }
+
+    internal void CancelCoverLoad()
+    {
+        var request = coverLoad;
+        coverLoad = null;
+        request?.Cancel();
+    }
+
+    public string FilePath { get; }
+
+    public string Container { get; }
+
+    public string StreamSummary { get; }
+
+    public string Diagnostics { get; }
+
+    public Visibility DiagnosticsVisibility => ToVisibility(Diagnostics.Length);
+
+    public IReadOnlyList<InspectorKeyValue> Metrics { get; }
+
     public IReadOnlyList<InspectorKeyValue> OverviewItems { get; }
 
-    public IReadOnlyList<InspectorStreamView> VideoStreams { get; }
-
-    public IReadOnlyList<InspectorStreamView> AudioStreams { get; }
-
-    public IReadOnlyList<InspectorStreamView> OtherStreams { get; }
+    public IReadOnlyList<InspectorStreamView> Streams { get; }
 
     public IReadOnlyList<InspectorChapterView> Chapters { get; }
 
@@ -100,18 +177,17 @@ public sealed partial class InspectionDetailViewModel : ObservableObject
 
     public Visibility TreeViewVisibility => IsTreeLoading ? Visibility.Collapsed : Visibility.Visible;
 
-    public Visibility VideoVisibility => ToVisibility(VideoStreams.Count);
-
-    public Visibility AudioVisibility => ToVisibility(AudioStreams.Count);
-
-    public Visibility OtherVisibility => ToVisibility(OtherStreams.Count);
+    public Visibility StreamsVisibility => ToVisibility(Streams.Count);
 
     public Visibility ChaptersVisibility => ToVisibility(Chapters.Count);
 
     public Visibility TagsVisibility => ToVisibility(TagItems.Count);
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CopyStatusVisibility))]
     private string copyStatus = string.Empty;
+
+    public Visibility CopyStatusVisibility => ToVisibility(CopyStatus.Length);
 
     partial void OnIsTreeLoadingChanged(bool value)
     {
@@ -167,23 +243,21 @@ public sealed partial class InspectionDetailViewModel : ObservableObject
         }
     }
 
-    private static IReadOnlyList<InspectorStreamView> BuildStreams(
-        FileInspection inspection,
-        Func<InspectionStream, bool> predicate) =>
-        inspection.Streams.Where(predicate).Select(BuildStream).ToList();
-
-    private static InspectorStreamView BuildStream(InspectionStream stream)
+    private static InspectorStreamView BuildStream(InspectionStream stream, bool multipleVideos)
     {
+        var glyph = stream.Kind switch
+        {
+            MediaStreamKind.Video => "\uE714",
+            MediaStreamKind.Audio => "\uE8D6",
+            MediaStreamKind.Image => "\uEB9F",
+            MediaStreamKind.Subtitle => "\uE8D2",
+            MediaStreamKind.Attachment => "\uE723",
+            _ => "\uE8A5",
+        };
+        var codec = string.IsNullOrWhiteSpace(stream.CodecLongName)
+            ? stream.CodecName
+            : $"{stream.CodecName}（{stream.CodecLongName}）";
         var fields = new List<InspectorKeyValue>();
-        Add(fields, "类型", InspectorFormatting.KindLabel(stream.Kind));
-        Add(
-            fields,
-            "编码",
-            string.IsNullOrWhiteSpace(stream.CodecLongName)
-                ? stream.CodecName
-                : $"{stream.CodecName}（{stream.CodecLongName}）");
-        Add(fields, "Profile", stream.Profile);
-        Add(fields, "Level", stream.Level?.ToString(CultureInfo.InvariantCulture));
         if (stream.Width is > 0 && stream.Height is > 0)
         {
             Add(fields, "分辨率", InspectorFormatting.FormatResolution(stream.Width, stream.Height));
@@ -200,6 +274,8 @@ public sealed partial class InspectionDetailViewModel : ObservableObject
         }
 
         Add(fields, "像素格式", stream.PixelFormat);
+        Add(fields, "编码档次", stream.Profile);
+        Add(fields, "编码级别", stream.Level?.ToString(CultureInfo.InvariantCulture));
         Add(fields, "采样格式", stream.SampleFormat);
         if (stream.SampleRate is > 0)
         {
@@ -234,101 +310,92 @@ public sealed partial class InspectionDetailViewModel : ObservableObject
             Add(fields, "旋转", $"{rotation}°");
         }
 
-        Add(fields, "HDR", stream.HdrFormat);
+        foreach (var (label, value) in InspectionDisplay.HdrFields(stream))
+        {
+            Add(fields, label, value);
+        }
+
         Add(fields, "色彩范围", stream.ColorRange);
         Add(fields, "色彩空间", stream.ColorSpace);
         Add(fields, "传输特性", stream.ColorTransfer);
         Add(fields, "色彩原色", stream.ColorPrimaries);
         if (stream.DispositionFlags is { Count: > 0 } flags)
         {
-            Add(fields, "Disposition", InspectorFormatting.FormatDisposition(flags));
+            Add(fields, "轨道标记", InspectorFormatting.FormatDisposition(flags));
         }
 
+        if (multipleVideos && stream.Kind == MediaStreamKind.Video)
+        {
+            fields.AddRange(BuildCaptureItems(CaptureMetadataReader.FromVideoTags(stream)));
+        }
+
+        var metadata = BuildTags(stream.Tags);
         if (stream.SideData is { Count: > 0 } sideData)
         {
             foreach (var item in sideData)
             {
-                Add(fields, "Side data", InspectorFormatting.FormatSideData(item));
+                metadata.Add(new InspectorKeyValue("附加数据", InspectorFormatting.FormatSideData(item)));
             }
         }
 
-        var tags = InspectorFormatting.FormatTags(stream.Tags);
-        if (tags.Length > 0)
-        {
-            Add(fields, "标签", tags);
-        }
-
         return new InspectorStreamView(
-            $"#{stream.Index} · {InspectorFormatting.KindLabel(stream.Kind)} · {stream.CodecName}",
-            fields);
+            glyph,
+            $"{InspectorFormatting.KindLabel(stream.Kind)}  #{stream.Index}",
+            codec,
+            InspectionDisplay.EncoderForDisplay(stream),
+            fields,
+            metadata);
     }
 
-    private const string Unrecorded = "未记录";
+    private static List<InspectorKeyValue> BuildTags(IReadOnlyDictionary<string, string>? tags) =>
+        tags?.Select(tag => new InspectorKeyValue(tag.Key, tag.Value)).ToList() ?? [];
 
     private static IReadOnlyList<InspectorKeyValue> BuildCaptureItems(CaptureMetadata capture)
     {
-        if (capture.IsEmpty)
-        {
-            return [];
-        }
-
-        var items = new List<InspectorKeyValue>
-        {
-            new("设备厂商", OrUnrecorded(capture.DeviceMake)),
-            new("设备型号", OrUnrecorded(capture.DeviceModel)),
-            new("镜头", OrUnrecorded(capture.Lens)),
-            new("ISO", OrUnrecorded(capture.Iso)),
-            new("光圈", OrUnrecorded(capture.Aperture)),
-            new("快门", OrUnrecorded(capture.ShutterSpeed)),
-        };
-
-        if (!string.IsNullOrWhiteSpace(capture.ExposureBias))
-        {
-            items.Add(new InspectorKeyValue("曝光补偿", capture.ExposureBias));
-        }
-
-        items.Add(new InspectorKeyValue("焦距", OrUnrecorded(capture.FocalLength)));
-        items.Add(new InspectorKeyValue("拍摄时间", OrUnrecorded(capture.CapturedAt)));
-
-        if (!string.IsNullOrWhiteSpace(capture.Location))
-        {
-            items.Add(new InspectorKeyValue("拍摄地点", capture.Location));
-        }
-
-        items.Add(new InspectorKeyValue("写入软件", OrUnrecorded(capture.Software)));
-        items.Add(new InspectorKeyValue("编码器（容器）", OrUnrecorded(capture.ContainerEncoder)));
-        items.Add(new InspectorKeyValue("编码器（流）", OrUnrecorded(capture.StreamEncoder)));
-        items.Add(new InspectorKeyValue("流处理器", OrUnrecorded(capture.Handler)));
+        // Ordinary transcodes often have only an encoder tag. Omit absent camera settings.
+        var items = new List<InspectorKeyValue>();
+        Add(items, "设备厂商", capture.DeviceMake);
+        Add(items, "设备型号", capture.DeviceModel);
+        Add(items, "镜头", capture.Lens);
+        Add(items, "ISO", capture.Iso);
+        Add(items, "光圈", capture.Aperture);
+        Add(items, "快门", capture.ShutterSpeed);
+        Add(items, "曝光补偿", capture.ExposureBias);
+        Add(items, "焦距", capture.FocalLength);
+        Add(items, "拍摄或创建时间", capture.CapturedAt);
+        Add(items, "拍摄地点", capture.Location);
+        Add(items, "写入软件", capture.Software);
+        Add(items, "文件编码与写入工具", capture.ContainerEncoder);
+        Add(items, "文件来源（vendor）", capture.Vendor);
+        Add(items, "流处理器", capture.Handler);
         return items;
     }
 
-    private static string OrUnrecorded(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? Unrecorded : value;
+    private static IReadOnlyList<InspectorKeyValue> BuildMetrics(FileInspection inspection)
+    {
+        var metrics = new List<InspectorKeyValue>();
+        if (inspection.IsStillImageFile)
+        {
+            var image = inspection.Streams.First(stream => stream.Kind == MediaStreamKind.Image);
+            metrics.Add(new("分辨率", InspectorFormatting.FormatResolution(image.Width, image.Height)));
+            metrics.Add(new("位深", InspectorFormatting.FormatBits(image.BitDepth)));
+        }
+        else
+        {
+            var duration = InspectorFormatting.ResolveDuration(inspection);
+            metrics.Add(new("时长", InspectorFormatting.FormatDurationPrecise(duration)));
+            metrics.Add(new("总码率", InspectorFormatting.FormatBitRate(InspectionDisplay.BitRateForDisplay(inspection))));
+        }
+
+        metrics.Add(new("文件大小", InspectorFormatting.FormatSize(inspection.Format.SizeBytes)));
+        metrics.Add(new("轨道数量", $"{inspection.Format.StreamCount} 条"));
+        return metrics;
+    }
 
     private static IReadOnlyList<InspectorKeyValue> BuildOverview(FileInspection inspection)
     {
         var format = inspection.Format;
-        var container = format.FormatLongName is { Length: > 0 } longName
-            ? string.IsNullOrWhiteSpace(format.FormatName)
-                ? longName
-                : $"{longName}（{format.FormatName}）"
-            : format.FormatName ?? string.Empty;
-
-        var items = new List<InspectorKeyValue>
-        {
-            new("文件路径", inspection.Path),
-            new("容器", string.IsNullOrWhiteSpace(container) ? "—" : container),
-            new(
-                "时长",
-                InspectorFormatting.FormatDurationPrecise(InspectionDisplay.DurationForDisplay(inspection))),
-            new("大小", InspectorFormatting.FormatSize(format.SizeBytes)),
-            new(
-                "总码率",
-                InspectorFormatting.FormatBitRate(InspectionDisplay.BitRateForDisplay(inspection))),
-            new("流数量", $"{format.StreamCount} 条（{InspectionDisplay.DescribeStreamCounts(inspection)}）"),
-            new("章节", $"{inspection.ChapterCount} 个"),
-        };
-
+        var items = new List<InspectorKeyValue> { new("章节", $"{inspection.ChapterCount} 个") };
         if (format.StartTime is { } startTime)
         {
             items.Add(new InspectorKeyValue("起始时间", InspectorFormatting.FormatDurationPrecise(startTime)));
@@ -342,11 +409,6 @@ public sealed partial class InspectionDetailViewModel : ObservableObject
         if (format.ProgramCount > 0)
         {
             items.Add(new InspectorKeyValue("节目", $"{format.ProgramCount} 个"));
-        }
-
-        foreach (var diagnostic in inspection.Diagnostics)
-        {
-            items.Add(new InspectorKeyValue("诊断", diagnostic));
         }
 
         return items;

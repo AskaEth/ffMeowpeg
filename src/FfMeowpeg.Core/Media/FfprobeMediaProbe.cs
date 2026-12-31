@@ -54,7 +54,7 @@ public sealed class FfprobeMediaProbe : IMediaProbe
     private readonly bool _requireVideoStream;
 
     /// <param name="requireVideoStream">
-    /// When <c>true</c>, a document without a Video/Image stream fails with an explicit message. Only
+    /// When <c>true</c>, a document without a video stream (excluding cover art) fails with an explicit message. Only
     /// <see cref="VideoMediaProbe"/> sets this; the shared app-wide probe keeps accepting audio/subtitle
     /// documents.
     /// </param>
@@ -167,7 +167,7 @@ public sealed class FfprobeMediaProbe : IMediaProbe
     }
 
     private static bool HasVideoStream(MediaInfo info) =>
-        info.Streams?.Any(stream => stream.Kind is MediaStreamKind.Video or MediaStreamKind.Image) == true;
+        info.Streams?.Any(stream => stream.Kind == MediaStreamKind.Video) == true;
 
     private MediaProbeException CreateFailure(
         string path,
@@ -215,7 +215,7 @@ public sealed class FfprobeMediaProbe : IMediaProbe
 
 /// <summary>
 /// Video-page probe: the generic <see cref="FfprobeMediaProbe"/> plus the requirement that the document
-/// contains a Video or Image stream. A file that ffprobe can read but that has no video stream (an MP3, a
+/// contains a video stream other than cover art. A file that ffprobe can read but that has no video stream (an MP3, a
 /// subtitle file, an unreadable container) cannot produce a video job, so it fails here with the concrete
 /// reason and a <c>probe-</c> log — without affecting the shared probe used by the other pages and the job
 /// queue.

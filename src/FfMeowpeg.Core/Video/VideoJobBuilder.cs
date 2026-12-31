@@ -10,7 +10,7 @@ namespace FfMeowpeg.Core.Video;
 /// <remarks>
 /// <para>
 /// Every command maps the first video stream and the optional first audio stream explicitly
-/// (<c>-map 0:v:0 -map 0:a:0?</c>) instead of using <c>-map 0</c>: camera files such as Sony XAVC MP4s
+/// (<c>-map 0:V:0 -map 0:a:0?</c>) instead of using <c>-map 0</c>: camera files such as Sony XAVC MP4s
 /// carry <c>tmcd</c>/<c>data</c> streams that <c>-map 0</c> tries to mux and ffmpeg rejects. The
 /// <c>?</c> keeps files without audio working.
 /// </para>
@@ -64,6 +64,7 @@ public static class VideoJobBuilder
         var definition = VideoEncoders.Get(settings.Encoder);
         Validate(settings, definition, source);
 
+        var targetKbps = VideoSizeBudget.CalculateKbps(settings, source);
         var tenBit = ResolveTenBit(settings, source);
         var preserveHdr = ResolveHdrPreserve(settings, source);
         var filter = BuildFilterChain(settings, source);
@@ -82,13 +83,14 @@ public static class VideoJobBuilder
         builder.AddInput(inputPath);
         builder.AddOutput(outputPath, output =>
         {
-            output.Map("0:v:0");
+            // Uppercase V excludes album art and thumbnails, matching the stream used for HDR/depth.
+            output.Map("0:V:0");
             if (settings.Audio != VideoAudioMode.Remove)
             {
                 output.Map("0:a:0?");
             }
 
-            ConfigureVideo(output, settings, definition, tenBit, preserveHdr, filter);
+            ConfigureVideo(output, settings, definition, tenBit, preserveHdr, filter, targetKbps);
             ConfigureAudio(output, settings);
             ConfigureContainer(output, settings, definition);
         });
@@ -292,7 +294,12 @@ public static class VideoJobBuilder
                 $"crop={crop.Width}:{crop.Height}:{crop.X}:{crop.Y}"));
         }
 
-        if (settings.Width is { } width && settings.Height is { } height)
+        if (settings.MaxLongEdge is { } edge)
+        {
+            filters.Add(string.Create(CultureInfo.InvariantCulture,
+                $"scale='min(iw,{edge})':'min(ih,{edge})':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos"));
+        }
+        else if (settings.Width is { } width && settings.Height is { } height)
         {
             filters.Add(string.Create(CultureInfo.InvariantCulture, $"scale={width}:{height}:flags=lanczos"));
         }
@@ -334,9 +341,10 @@ public static class VideoJobBuilder
         VideoEncoderDefinition definition,
         bool tenBit,
         bool preserveHdr,
-        string? filter)
+        string? filter,
+        int? targetKbps)
     {
-        ConfigureEncoderOptions(output, settings, definition, tenBit);
+        ConfigureEncoderOptions(output, settings, definition, tenBit, targetKbps);
 
         output.PixelFormat(VideoEncoders.ResolvePixelFormat(definition, tenBit));
 
@@ -364,7 +372,8 @@ public static class VideoJobBuilder
         FfmpegOutputOptions output,
         VideoSettings settings,
         VideoEncoderDefinition definition,
-        bool tenBit)
+        bool tenBit,
+        int? targetKbps = null)
     {
         output.VideoCodec(definition.FfmpegName);
 
@@ -378,7 +387,14 @@ public static class VideoJobBuilder
                 break;
             case VideoEncoder.LibX264:
                 output.Preset(X264Preset(settings.Speed));
-                output.Crf(settings.Quality);
+                if (targetKbps is { } bitrate)
+                {
+                    output.VideoBitrate(bitrate.ToString(CultureInfo.InvariantCulture) + "k");
+                }
+                else
+                {
+                    output.Crf(settings.Quality);
+                }
                 break;
             case VideoEncoder.NvencHevc:
             case VideoEncoder.NvencH264:
@@ -795,6 +811,10 @@ public static class VideoJobBuilder
             case VideoAudioMode.Copy:
                 output.CopyAudio();
                 break;
+            case VideoAudioMode.Aac128:
+                output.AudioCodec("aac");
+                output.AudioBitrate("128k");
+                break;
             case VideoAudioMode.Aac192:
                 output.AudioCodec("aac");
                 output.AudioBitrate("192k");
@@ -839,6 +859,11 @@ public static class VideoJobBuilder
             throw new VideoConfigurationException(
                 $"质量值 {settings.Quality} 超出范围：{definition.DisplayName} 接受 0-{definition.MaxQuality}，"
                 + "数字越小画质越高。");
+        }
+
+        if (settings.MaxLongEdge is { } edge && (edge < 2 || settings.Width.HasValue || settings.Height.HasValue))
+        {
+            throw new VideoConfigurationException("最长边至少为 2 像素，不能与指定宽高同时使用。");
         }
 
         if (settings.Width is <= 0 || settings.Height is <= 0)
@@ -954,7 +979,7 @@ public static class VideoJobBuilder
 
     private static MediaStreamInfo? FirstVideoStream(MediaInfo? source) =>
         source?.Streams?.FirstOrDefault(stream =>
-            stream.Kind is MediaStreamKind.Video or MediaStreamKind.Image);
+            stream.Kind == MediaStreamKind.Video);
 
     private static string? FirstAudioCodec(MediaInfo? source) =>
         source?.Streams?.FirstOrDefault(stream => stream.Kind == MediaStreamKind.Audio)?.CodecName;
